@@ -1,6 +1,13 @@
 import { ItemCreateForm } from "@/components/item-create-form";
 import { StockMovementForm } from "@/components/stock-movement-form";
 import {
+  ItemCatalogManager,
+  StockAdjustButton,
+  WarehouseManager,
+  type ItemCatalogRow,
+  type WarehouseManageRow,
+} from "@/components/warehouse-manage";
+import {
   BoqAllowanceGrid,
   StockMovementGrid,
   WarehouseStockGrid,
@@ -20,12 +27,38 @@ const MOVEMENT_LABELS: Record<string, string> = {
   RETURN_PROJECT: "Thu hồi về kho",
   GRN_PO: "Nhập kho NCC",
   TRANSFER: "Điều chuyển kho",
+  ADJUST: "Kiểm kê / Điều chỉnh tồn",
 };
 
 export default async function WarehousePage() {
   const [{ items, warehouses, balances, movements, projects, boqAllowances }, session] =
     await Promise.all([getWarehouseWorkspace(), getSession()]);
-  const canOverrideBoq = session?.user.role === "DIRECTOR";
+  const role = session?.user.role ?? "";
+  const canOverrideBoq = role === "DIRECTOR";
+  const canManageWarehouse = role === "DIRECTOR" || role === "WAREHOUSE";
+  const canEditItem = role === "DIRECTOR" || role === "WAREHOUSE" || role === "DESIGN";
+  const canDeleteItem = role === "DIRECTOR" || role === "WAREHOUSE";
+
+  const warehouseRows: WarehouseManageRow[] = warehouses.map((w) => ({
+    id: w.id,
+    code: w.code,
+    name: w.name,
+    warehouseType: w.warehouseType,
+    projectId: w.projectId,
+  }));
+  const itemCatalogRows: ItemCatalogRow[] = items.map((it) => ({
+    id: it.id,
+    sku: it.sku,
+    name: it.name,
+    category: it.category,
+    brand: it.brand,
+    baseUom: it.baseUom,
+    itemType: it.itemType,
+    standardCost: it.standardCost,
+    listPrice: it.listPrice,
+    packUomName: it.uomConversions[0]?.uomName ?? null,
+    packFactorToBase: it.uomConversions[0]?.factorToBase ?? null,
+  }));
 
   const itemById = new Map(items.map((i) => [i.id, i]));
   const projectById = new Map(projects.map((p) => [p.id, p]));
@@ -115,15 +148,42 @@ export default async function WarehousePage() {
         </p>
       </div>
 
-      <ItemCreateForm />
+      <div className="flex flex-wrap items-start gap-3">
+        {canEditItem && <ItemCreateForm />}
+        {canManageWarehouse && (
+          <StockAdjustButton
+            warehouses={warehouses.map((w) => ({ id: w.id, code: w.code, name: w.name }))}
+            items={items.map((i) => ({ id: i.id, sku: i.sku, name: i.name, baseUom: i.baseUom }))}
+            balances={balances.map((b) => ({
+              warehouseId: b.warehouseId,
+              itemId: b.itemId,
+              onHandBaseQty: b.onHandBaseQty,
+            }))}
+          />
+        )}
+      </div>
 
-      <StockMovementForm
-        projects={projects}
-        warehouses={warehouses}
-        items={items}
-        boqAllowances={boqAllowances}
-        canOverrideBoq={canOverrideBoq}
+      <WarehouseManager
+        warehouses={warehouseRows}
+        projects={projects.map((p) => ({ id: p.id, code: p.code, name: p.name }))}
+        canEdit={canManageWarehouse}
       />
+
+      <ItemCatalogManager
+        items={itemCatalogRows}
+        canEdit={canEditItem}
+        canDelete={canDeleteItem}
+      />
+
+      {canManageWarehouse && (
+        <StockMovementForm
+          projects={projects}
+          warehouses={warehouses}
+          items={items}
+          boqAllowances={boqAllowances}
+          canOverrideBoq={canOverrideBoq}
+        />
+      )}
 
       <section className="space-y-2">
         <div>

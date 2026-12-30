@@ -475,6 +475,7 @@ const MOVEMENT_LABELS: Record<string, string> = {
   RETURN_PROJECT: "Thu hồi về kho",
   GRN_PO: "Nhập kho NCC",
   TRANSFER: "Đi chuyển kho",
+  ADJUST: "Kiểm kê / Điều chỉnh tồn",
 };
 
 export function StockMovementGrid({ rows }: { rows: StockMovementGridRow[] }) {
