@@ -954,10 +954,27 @@ export function ProcurementWorkspace({
             return (
               <>
                 {canPay && (
-                  <InlineActionButton
+                  <EditModalButton
+                    title={`Thanh toán hóa đơn ${r.invoiceNo}`}
+                    description={`${r.supplierName} · Còn nợ ${formatVnd(r.outstanding)}`}
                     action={paySupplierInvoiceAction}
-                    fields={{ invoiceId: r.id, amount: String(r.outstanding) }}
-                    label="Thanh toán"
+                    hiddenFields={{ invoiceId: r.id }}
+                    fields={[
+                      {
+                        name: "amount",
+                        label: "Số tiền thanh toán (VNĐ) *",
+                        type: "number",
+                        min: 1,
+                        defaultValue: r.outstanding,
+                        required: true,
+                        fullWidth: true,
+                        help: `Có thể trả một phần — tối đa ${formatVnd(r.outstanding)}.`,
+                      },
+                    ]}
+                    triggerLabel="Thanh toán"
+                    triggerClassName="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
+                    submitLabel="Xác nhận thanh toán"
+                    showIcon={false}
                   />
                 )}
                 {canEdit && (

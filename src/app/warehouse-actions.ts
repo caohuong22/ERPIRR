@@ -46,6 +46,19 @@ export async function updateCatalogItemAction(formData: FormData) {
   const d = parsed.data;
   const existing = await prisma.item.findUnique({ where: { id: d.id } });
   if (!existing) return { ok: false as const, error: "Không tìm thấy vật tư" };
+  if (d.baseUom !== existing.baseUom) {
+    const [balances, movementLines, boqLines] = await Promise.all([
+      prisma.stockBalance.count({ where: { itemId: existing.id } }),
+      prisma.stockMovementLine.count({ where: { itemId: existing.id } }),
+      prisma.boqLine.count({ where: { itemId: existing.id } }),
+    ]);
+    if (balances + movementLines + boqLines > 0) {
+      return {
+        ok: false as const,
+        error: "Không thể đổi đơn vị gốc khi vật tư đã có tồn kho / phiếu kho / BOQ — số lượng sẽ bị sai nghĩa.",
+      };
+    }
+  }
 
   await prisma.$transaction(async (tx) => {
     await tx.item.update({

@@ -147,6 +147,23 @@ export async function createBoqLineAction(formData: FormData) {
   if (!(await canAccessProject(user, d.projectId))) {
     return { ok: false, error: "Bạn chưa được phân công vào dự án này." };
   }
+  if (d.zoneId) {
+    const zone = await prisma.irrigationZone.findUnique({ where: { id: d.zoneId } });
+    if (!zone || zone.projectId !== d.projectId) {
+      return { ok: false, error: "Zone không thuộc dự án đã chọn" };
+    }
+  }
+  const latestVersion = await prisma.boqVersion.findFirst({
+    where: { projectId: d.projectId },
+    orderBy: { versionNo: "desc" },
+    select: { status: true, versionNo: true },
+  });
+  if (latestVersion?.status === "APPROVED" || latestVersion?.status === "SUBMITTED") {
+    return {
+      ok: false,
+      error: `BOQ v${latestVersion.versionNo} đang ${latestVersion.status === "APPROVED" ? "được duyệt và khóa" : "chờ duyệt"} — hãy import BOQ phiên bản mới để thay đổi khối lượng.`,
+    };
+  }
   const item = await prisma.item.findUnique({
     where: { id: d.itemId },
     include: { kitComponents: { include: { componentItem: true } } },
@@ -272,7 +289,7 @@ export async function createContractAction(formData: FormData) {
   try {
     await prisma.$transaction(async (tx) => {
       const latestBoq = await tx.boqVersion.findFirst({
-        where: { projectId: d.projectId },
+        where: { projectId: d.projectId, status: "APPROVED" },
         orderBy: { versionNo: "desc" },
       });
 
@@ -414,6 +431,16 @@ export async function createMilestoneAction(formData: FormData) {
     include: { milestones: true },
   });
   if (!contract) return { ok: false, error: "Không tìm thấy hợp đồng" };
+  if (contract.projectId !== d.projectId) {
+    return { ok: false, error: "Hợp đồng không thuộc dự án đã chọn" };
+  }
+  const currentPercent = contract.milestones.reduce((s, m) => s + m.percentage, 0);
+  if (currentPercent + d.percentage > 100.001) {
+    return {
+      ok: false,
+      error: `Tổng tỷ lệ các mốc thanh toán vượt 100% (hiện tại ${Math.round(currentPercent * 100) / 100}%, còn ${Math.max(0, Math.round((100 - currentPercent) * 100) / 100)}%)`,
+    };
+  }
 
   await prisma.paymentMilestone.create({
     data: {
@@ -563,6 +590,11 @@ export async function createVariationOrderAction(formData: FormData) {
   if (!(await canAccessProject(user, d.projectId))) {
     return { ok: false, error: "Bạn chưa được phân công vào dự án này." };
   }
+  const contract = await prisma.contract.findUnique({ where: { id: d.contractId } });
+  if (!contract) return { ok: false, error: "Không tìm thấy hợp đồng" };
+  if (contract.projectId !== d.projectId) {
+    return { ok: false, error: "Hợp đồng không thuộc dự án đã chọn" };
+  }
   await prisma.$transaction(async (tx) => {
     const voNo = await nextDocNo(tx, "VO");
     const vo = await tx.variationOrder.create({
@@ -633,6 +665,12 @@ export async function createProjectTaskAction(formData: FormData) {
   const d = parsed.data;
   if (!(await canAccessProject(user, d.projectId))) {
     return { ok: false, error: "Bạn chưa được phân công vào dự án này." };
+  }
+  if (d.zoneId) {
+    const zone = await prisma.irrigationZone.findUnique({ where: { id: d.zoneId } });
+    if (!zone || zone.projectId !== d.projectId) {
+      return { ok: false, error: "Zone không thuộc dự án đã chọn" };
+    }
   }
   await prisma.projectTask.create({
     data: {
@@ -734,8 +772,24 @@ export async function recordSubcontractProgressAction(formData: FormData) {
   if (order.projectId !== d.projectId) {
     return { ok: false, error: "Hợp đồng giao khoán không thuộc dự án này" };
   }
-
-  const retentionHeld = Math.round(d.certifiedAmount * 0.05);
+  const alreadyCertified = order.progressRecords.reduce((s, r) => s + r.certifiedAmount, 0);
+  if (alreadyCertified + d.certifiedAmount > order.contractAmount + 0.01) {
+    const remaining = Math.max(0, order.contractAmount - alreadyCertified);
+    return {
+      ok: false,
+      error: `Giá trị nghiệm thu vượt giá trị còn lại của giao khoán ${order.orderNo} (còn ${Math.round(remaining).toLocaleString("vi-VN")} đ / tổng ${Math.round(order.contractAmount).toLocaleString("vi-VN")} đ)`,
+    };
+  }
+  const projectContract = await prisma.contract.findFirst({
+    where: { projectId: d.projectId },
+    orderBy: { createdAt: "asc" },
+    select: { retentionPct: true },
+  });
+  const retentionPct =
+    projectContract && projectContract.retentionPct >= 0 && projectContract.retentionPct <= 0.2
+      ? projectContract.retentionPct
+      : 0.05;
+  const retentionHeld = Math.round(d.certifiedAmount * retentionPct);
   const netPayable = d.certifiedAmount - retentionHeld;
 
   await prisma.$transaction(async (tx) => {

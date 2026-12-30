@@ -5,6 +5,7 @@ import { WorkersGrid, type WorkerGridRow } from "@/components/workforce-grid";
 import { WorkforceForms } from "@/components/workforce-forms";
 import { getSession } from "@/lib/auth";
 import { formatDateVi, formatVnd } from "@/lib/format";
+import { getAccessibleProjectIds } from "@/lib/project-access";
 import { getWorkforceWorkspace } from "@/lib/queries/erp-queries";
 
 export const dynamic = "force-dynamic";
@@ -16,8 +17,10 @@ const SPECIALTY_LABELS: Record<string, string> = {
 };
 
 export default async function WorkforcePage() {
-  const [{ workers, subcontractors, workItems, settlements, projects }, session] =
-    await Promise.all([getWorkforceWorkspace(), getSession()]);
+  const session = await getSession();
+  const accessibleProjectIds = session ? await getAccessibleProjectIds(session.user) : null;
+  const { workers, subcontractors, workItems, settlements, projects } =
+    await getWorkforceWorkspace(accessibleProjectIds);
   const role = session?.user.role ?? "";
   const canEditSub = role === "DIRECTOR" || role === "PM_SITE";
   const canEditWorkItem = role === "DIRECTOR" || role === "DESIGN" || role === "PM_SITE";

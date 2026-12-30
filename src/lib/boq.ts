@@ -60,8 +60,9 @@ export async function computeProjectBoqAllowance(
   db: AllowanceDb,
   projectId: string
 ): Promise<ProjectBoqAllowance> {
+  // Chỉ phiên bản BOQ đã được Giám đốc duyệt mới có hiệu lực kiểm soát định mức xuất kho
   const boq = await db.boqVersion.findFirst({
-    where: { projectId },
+    where: { projectId, status: "APPROVED" },
     orderBy: { versionNo: "desc" },
     include: {
       lines: {

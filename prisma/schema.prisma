@@ -711,9 +711,10 @@ model DailySiteReport {
   equipmentUsageJson String?
   issuesBlockers     String?
   photosJson         String?
-  status             String           @default("APPROVED") // DRAFT | SUBMITTED | APPROVED
+  status             String           @default("APPROVED") // DRAFT | SUBMITTED | APPROVED | REJECTED
   approvedBy         String?
   approvedAt         DateTime?
+  rejectReason       String?
   createdBy          String
   workLogs           DailyWorkLog[]
   timesheets         LaborTimesheet[]

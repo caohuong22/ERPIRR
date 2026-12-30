@@ -50,7 +50,7 @@ function workerAuditSnapshot(w: {
 }
 
 export async function createWorkerAction(formData: FormData) {
-  const user = await requireRole(["DIRECTOR", "PM_SITE"]);
+  const user = await requireRole(["DIRECTOR", "DESIGN", "PM_SITE"]);
   if (!user) {
     return { ok: false, error: ACCESS_DENIED_MESSAGE };
   }
@@ -95,7 +95,7 @@ export async function createWorkerAction(formData: FormData) {
 }
 
 export async function updateWorkerAction(formData: FormData) {
-  const user = await requireRole(["DIRECTOR", "PM_SITE"]);
+  const user = await requireRole(["DIRECTOR", "DESIGN", "PM_SITE"]);
   if (!user) {
     return { ok: false, error: ACCESS_DENIED_MESSAGE };
   }
@@ -148,7 +148,7 @@ export async function updateWorkerAction(formData: FormData) {
 }
 
 export async function toggleWorkerActiveAction(formData: FormData): Promise<void> {
-  const user = await requireRole(["DIRECTOR", "PM_SITE"]);
+  const user = await requireRole(["DIRECTOR", "DESIGN", "PM_SITE"]);
   if (!user) return;
 
   const workerId = String(formData.get("workerId") ?? "");
@@ -254,7 +254,7 @@ const subcontractorSchema = z.object({
 });
 
 export async function createSubcontractorAction(formData: FormData) {
-  const user = await requireRole(["DIRECTOR", "PM_SITE"]);
+  const user = await requireRole(["DIRECTOR", "DESIGN", "PM_SITE"]);
   if (!user) {
     return { ok: false, error: ACCESS_DENIED_MESSAGE };
   }
@@ -340,7 +340,7 @@ const subcontractorUpdateSchema = z.object({
 });
 
 export async function updateSubcontractorAction(formData: FormData) {
-  const user = await requireRole(["DIRECTOR", "PM_SITE"]);
+  const user = await requireRole(["DIRECTOR", "DESIGN", "PM_SITE"]);
   if (!user) return { ok: false, error: ACCESS_DENIED_MESSAGE };
   const parsed = subcontractorUpdateSchema.safeParse({
     id: formData.get("id"),
@@ -378,7 +378,7 @@ export async function updateSubcontractorAction(formData: FormData) {
 }
 
 export async function deleteSubcontractorAction(formData: FormData) {
-  const user = await requireRole(["DIRECTOR", "PM_SITE"]);
+  const user = await requireRole(["DIRECTOR", "DESIGN", "PM_SITE"]);
   if (!user) return { ok: false, error: ACCESS_DENIED_MESSAGE };
   const id = String(formData.get("id") ?? "").trim();
   if (!id) return { ok: false, error: "Thiếu đội thi công cần xoá" };

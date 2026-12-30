@@ -68,11 +68,20 @@ export async function requestAdvanceAction(formData: FormData) {
     return { ok: false, error: "Bạn chưa được phân công vào dự án này." };
   }
   const wallet = await ensureWallet(user.id);
-  if (wallet.advanceLimit > 0 && d.amount > wallet.advanceLimit) {
-    return {
-      ok: false,
-      error: `Vượt trần tạm ứng hiện tại (${Math.round(wallet.advanceLimit).toLocaleString("vi-VN")} đ)`,
-    };
+  if (wallet.advanceLimit > 0) {
+    // Kiểm tra dư nợ tạm ứng luỹ kế: số dư ví đang giữ + các đề xuất chờ duyệt/đã duyệt chưa giải ngân
+    const pendingAgg = await prisma.cashAdvanceRequest.aggregate({
+      _sum: { amount: true },
+      where: { walletId: wallet.id, status: { in: ["PENDING", "APPROVED"] } },
+    });
+    const exposure = Math.max(0, wallet.balance) + (pendingAgg._sum.amount ?? 0);
+    const remainingLimit = Math.max(0, wallet.advanceLimit - exposure);
+    if (d.amount > remainingLimit + 1) {
+      return {
+        ok: false,
+        error: `Vượt hạn mức tạm ứng luỹ kế: hạn mức ${Math.round(wallet.advanceLimit).toLocaleString("vi-VN")} đ, đang chiếm ${Math.round(exposure).toLocaleString("vi-VN")} đ, còn được đề xuất ${Math.round(remainingLimit).toLocaleString("vi-VN")} đ`,
+      };
+    }
   }
 
   let createdRequestNo = "";
@@ -217,6 +226,15 @@ export async function createExpenseClaimAction(formData: FormData) {
     receiptPath = d.receiptPath;
   }
 
+  let claimExpenseDate = new Date();
+  if (d.expenseDate) {
+    const parsedDate = new Date(d.expenseDate);
+    if (Number.isNaN(parsedDate.getTime())) {
+      return { ok: false, error: "Ngày chi không hợp lệ" };
+    }
+    claimExpenseDate = parsedDate;
+  }
+
   const wallet = await ensureWallet(user.id);
   let createdClaimNo = "";
   let createdClaimId = "";
@@ -243,7 +261,7 @@ export async function createExpenseClaimAction(formData: FormData) {
           categoryId: category.id,
           amount: d.amount,
           description: d.description.trim(),
-          expenseDate: d.expenseDate ? new Date(d.expenseDate) : new Date(),
+          expenseDate: claimExpenseDate,
           receiptPath,
           status: "PENDING",
         },
@@ -343,6 +361,35 @@ export async function recordRefundAction(formData: FormData) {
   if (wallet.balance <= 0) return { ok: false, error: "Ví không còn số dư để hoàn ứng" };
   if (d.amount > wallet.balance) {
     return { ok: false, error: `Số tiền hoàn vượt số dư ví hiện tại (${Math.round(wallet.balance).toLocaleString("vi-VN")} đ)` };
+  }
+  const project = await prisma.project.findUnique({ where: { id: d.projectId }, select: { id: true } });
+  if (!project) return { ok: false, error: "Dự án không tồn tại" };
+  // Khoản hoàn ứng phải gắn đúng dự án đã được giải ngân tạm ứng cho ví này
+  const [disbursedAgg, refundedAgg] = await Promise.all([
+    prisma.cashAdvanceRequest.aggregate({
+      _sum: { amount: true },
+      where: { walletId: wallet.id, projectId: d.projectId, status: "DISBURSED" },
+    }),
+    prisma.walletTransaction.aggregate({
+      _sum: { amount: true },
+      where: { walletId: wallet.id, projectId: d.projectId, type: "REFUND" },
+    }),
+  ]);
+  const disbursed = disbursedAgg._sum.amount ?? 0;
+  // Giao dịch REFUND lưu amount âm → số đã hoàn = -tổng
+  const refunded = -(refundedAgg._sum.amount ?? 0);
+  const refundable = Math.max(0, disbursed - refunded);
+  if (refundable <= 0.009) {
+    return {
+      ok: false,
+      error: "Ví chưa có khoản tạm ứng đã giải ngân nào cho dự án này để hoàn ứng",
+    };
+  }
+  if (d.amount > refundable + 1) {
+    return {
+      ok: false,
+      error: `Số tiền hoàn vượt tạm ứng đã giải ngân cho dự án này (có thể hoàn tối đa ${Math.round(refundable).toLocaleString("vi-VN")} đ)`,
+    };
   }
 
   const result = await runTransaction(() =>

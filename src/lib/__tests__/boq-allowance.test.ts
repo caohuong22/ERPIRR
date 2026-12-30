@@ -128,7 +128,7 @@ describe("computeProjectBoqAllowance", () => {
 
     expect(db.boqVersion.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { projectId: "p1" },
+        where: { projectId: "p1", status: "APPROVED" },
         orderBy: { versionNo: "desc" },
       })
     );

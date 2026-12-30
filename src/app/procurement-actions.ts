@@ -102,8 +102,19 @@ export async function createMaterialRequestAction(formData: FormData) {
   }
   const lines = linesParsed.data;
 
+  let neededDate: Date | null = null;
+  if (d.neededDate) {
+    neededDate = new Date(d.neededDate);
+    if (Number.isNaN(neededDate.getTime())) {
+      return { ok: false as const, error: "Ngày cần hàng không hợp lệ" };
+    }
+  }
+
   const itemIds = Array.from(new Set(lines.map((l) => l.itemId)));
-  const items = await prisma.item.findMany({ where: { id: { in: itemIds } } });
+  const items = await prisma.item.findMany({
+    where: { id: { in: itemIds } },
+    include: { kitComponents: true },
+  });
   const itemById = new Map(items.map((i) => [i.id, i]));
   for (const line of lines) {
     if (!itemById.has(line.itemId)) return { ok: false as const, error: "Không tìm thấy vật tư trong danh mục" };
@@ -111,7 +122,26 @@ export async function createMaterialRequestAction(formData: FormData) {
 
   const allowance = await computeProjectBoqAllowance(prisma, d.projectId);
   const boqRemainingByItem = new Map(allowance.rows.map((r) => [r.itemId, Math.max(0, r.remainingBaseQty)]));
-  const overBoq = allowance.hasBoq && lines.some((l) => l.qty > (boqRemainingByItem.get(l.itemId) ?? 0) + 0.0001);
+  // Cộng dồn nhu cầu theo từng SKU (và rã Kit thành phần) để so định mức BOQ chính xác
+  const requestedByItem = new Map<string, number>();
+  for (const line of lines) {
+    const item = itemById.get(line.itemId)!;
+    if (item.itemType === "KIT" && item.kitComponents.length > 0) {
+      for (const kc of item.kitComponents) {
+        requestedByItem.set(
+          kc.componentItemId,
+          (requestedByItem.get(kc.componentItemId) ?? 0) + line.qty * kc.quantityPerKit
+        );
+      }
+    } else {
+      requestedByItem.set(item.id, (requestedByItem.get(item.id) ?? 0) + line.qty);
+    }
+  }
+  const overBoq =
+    allowance.hasBoq &&
+    Array.from(requestedByItem.entries()).some(
+      ([itemId, qty]) => qty > (boqRemainingByItem.get(itemId) ?? 0) + 0.0001
+    );
 
   let mrNo = "";
   await prisma.$transaction(async (tx) => {
@@ -121,7 +151,7 @@ export async function createMaterialRequestAction(formData: FormData) {
         mrNo,
         projectId: d.projectId,
         requestedBy: user.name,
-        neededDate: d.neededDate ? new Date(d.neededDate) : null,
+        neededDate,
         requestType: d.requestType,
         status: "PENDING_APPROVAL",
         overBoqFlag: overBoq,
@@ -200,6 +230,13 @@ export async function createPurchaseOrderAction(formData: FormData) {
     return { ok: false as const, error: linesParsed.error.issues[0]?.message ?? "Dòng hàng hóa không hợp lệ" };
   }
   const lines = linesParsed.data;
+  let expectedDeliveryDate: Date | null = null;
+  if (d.expectedDeliveryDate) {
+    expectedDeliveryDate = new Date(d.expectedDeliveryDate);
+    if (Number.isNaN(expectedDeliveryDate.getTime())) {
+      return { ok: false as const, error: "Ngày giao dự kiến không hợp lệ" };
+    }
+  }
 
   const [supplier, items] = await Promise.all([
     prisma.supplier.findUnique({ where: { id: d.supplierId } }),
@@ -211,9 +248,20 @@ export async function createPurchaseOrderAction(formData: FormData) {
   for (const line of lines) {
     if (!itemById.has(line.itemId)) return { ok: false as const, error: "Không tìm thấy vật tư trong danh mục" };
   }
+  let effectiveProjectId: string | null = d.projectId || null;
   if (d.materialRequestId) {
     const mr = await prisma.materialRequest.findUnique({ where: { id: d.materialRequestId } });
     if (!mr) return { ok: false as const, error: "Không tìm thấy yêu cầu vật tư" };
+    if (mr.status === "FULFILLED") {
+      return { ok: false as const, error: "Yêu cầu vật tư này đã được đáp ứng đủ (FULFILLED)" };
+    }
+    if (d.projectId && mr.projectId !== d.projectId) {
+      return { ok: false as const, error: "Yêu cầu vật tư không thuộc dự án đã chọn" };
+    }
+    if (!effectiveProjectId) effectiveProjectId = mr.projectId;
+  }
+  if (effectiveProjectId && !(await canAccessProject(user, effectiveProjectId))) {
+    return { ok: false as const, error: "Bạn chưa được phân công vào dự án này." };
   }
 
   const totalAmount = lines.reduce((sum, l) => sum + l.qty * l.unitPrice, 0);
@@ -224,10 +272,10 @@ export async function createPurchaseOrderAction(formData: FormData) {
       data: {
         poNo,
         supplierId: d.supplierId,
-        projectId: d.projectId || null,
+        projectId: effectiveProjectId,
         materialRequestId: d.materialRequestId || null,
         status: "SENT",
-        expectedDeliveryDate: d.expectedDeliveryDate ? new Date(d.expectedDeliveryDate) : null,
+        expectedDeliveryDate,
         totalAmount,
         lines: {
           create: lines.map((l) => ({
@@ -252,7 +300,7 @@ export async function createPurchaseOrderAction(formData: FormData) {
         action: "PURCHASE_ORDER_CREATED",
         entityType: "PURCHASE_ORDER",
         entityId: po.id,
-        projectId: d.projectId || null,
+        projectId: effectiveProjectId,
         summary: `${user.name} tạo đơn mua hàng ${poNo} — ${supplier.name}, ${lines.length} dòng, ${Math.round(totalAmount).toLocaleString("vi-VN")} đ`,
         metadata: { poNo, supplier: supplier.name, totalAmount, lines: lines.length },
       },
@@ -260,7 +308,7 @@ export async function createPurchaseOrderAction(formData: FormData) {
     );
   });
 
-  revalidateProcurement(d.projectId ?? null);
+  revalidateProcurement(effectiveProjectId);
   return { ok: true as const, message: `Đã tạo đơn mua hàng ${poNo} — ${Math.round(totalAmount).toLocaleString("vi-VN")} đ` };
 }
 
@@ -341,6 +389,18 @@ export async function receivePurchaseOrderAction(formData: FormData) {
           where: { id: line.id },
           data: { receivedBaseQty: line.qty },
         });
+      }
+
+      if (po.materialRequestId) {
+        const openPoCount = await tx.purchaseOrder.count({
+          where: { materialRequestId: po.materialRequestId, status: { notIn: ["RECEIVED", "CLOSED"] } },
+        });
+        if (openPoCount === 0) {
+          await tx.materialRequest.update({
+            where: { id: po.materialRequestId },
+            data: { status: "FULFILLED" },
+          });
+        }
       }
 
       await writeAudit(
@@ -478,6 +538,18 @@ export async function receivePurchaseOrderPartialAction(formData: FormData) {
         data: { status: fullyReceived ? "RECEIVED" : "PARTIAL_RECEIVED" },
       });
 
+      if (fullyReceived && po.materialRequestId) {
+        const openPoCount = await tx.purchaseOrder.count({
+          where: { materialRequestId: po.materialRequestId, status: { notIn: ["RECEIVED", "CLOSED"] } },
+        });
+        if (openPoCount === 0) {
+          await tx.materialRequest.update({
+            where: { id: po.materialRequestId },
+            data: { status: "FULFILLED" },
+          });
+        }
+      }
+
       await writeAudit(
         {
           actor: user,
@@ -540,10 +612,23 @@ export async function createSupplierInvoiceAction(formData: FormData) {
   }
   const supplier = await prisma.supplier.findUnique({ where: { id: d.supplierId } });
   if (!supplier) return { ok: false as const, error: "Không tìm thấy nhà cung cấp" };
+  let poProjectId: string | null = null;
   if (d.poId) {
     const po = await prisma.purchaseOrder.findUnique({ where: { id: d.poId } });
     if (!po || po.supplierId !== d.supplierId) {
       return { ok: false as const, error: "Đơn mua hàng không thuộc nhà cung cấp đã chọn" };
+    }
+    if (d.projectId && po.projectId && po.projectId !== d.projectId) {
+      return { ok: false as const, error: "Đơn mua hàng thuộc dự án khác với dự án đã chọn" };
+    }
+    poProjectId = po.projectId;
+  }
+  const effectiveProjectId = d.projectId || poProjectId || null;
+  let dueDate: Date | null = null;
+  if (d.dueDate) {
+    dueDate = new Date(d.dueDate);
+    if (Number.isNaN(dueDate.getTime())) {
+      return { ok: false as const, error: "Hạn thanh toán không hợp lệ" };
     }
   }
   try {
@@ -552,9 +637,9 @@ export async function createSupplierInvoiceAction(formData: FormData) {
         invoiceNo: d.invoiceNo,
         supplierId: d.supplierId,
         poId: d.poId || null,
-        projectId: d.projectId || null,
+        projectId: effectiveProjectId,
         amount: d.amount,
-        dueDate: d.dueDate ? new Date(d.dueDate) : null,
+        dueDate,
         notes: d.notes?.trim() || null,
         status: "UNPAID",
         createdBy: user.name,
@@ -565,11 +650,11 @@ export async function createSupplierInvoiceAction(formData: FormData) {
       action: "SUPPLIER_INVOICE_CREATED",
       entityType: "PURCHASE_INVOICE",
       entityId: invoice.id,
-      projectId: d.projectId || null,
+      projectId: effectiveProjectId,
       summary: `${user.name} ghi nhận công nợ NCC ${supplier.name} — HĐ ${invoice.invoiceNo}: ${Math.round(d.amount).toLocaleString("vi-VN")} đ`,
       metadata: { invoiceNo: d.invoiceNo, supplier: supplier.name, amount: d.amount, poId: d.poId ?? null },
     });
-    revalidateProcurement(d.projectId ?? null);
+    revalidateProcurement(effectiveProjectId);
     return { ok: true as const, message: `Đã ghi nhận hóa đơn NCC ${d.invoiceNo} — ${Math.round(d.amount).toLocaleString("vi-VN")} đ` };
   } catch (error) {
     if ((error as { code?: string }).code === "P2002") {
@@ -592,9 +677,11 @@ export async function paySupplierInvoiceAction(formData: FormData) {
   const d = parsed.data;
   const invoice = await prisma.purchaseInvoice.findUnique({
     where: { id: d.invoiceId },
-    include: { supplier: true },
+    include: { supplier: true, po: { select: { projectId: true } } },
   });
   if (!invoice) return { ok: false as const, error: "Không tìm thấy hóa đơn NCC" };
+  // Dòng tiền dự án: ưu tiên dự án của hóa đơn, nếu không có thì lấy theo PO liên kết
+  const effectiveProjectId = invoice.projectId ?? invoice.po?.projectId ?? null;
   const outstanding = Math.round((invoice.amount - invoice.paidAmount) * 100) / 100;
   if (outstanding <= 0.009) return { ok: false as const, error: "Hóa đơn đã thanh toán đủ" };
   if (d.amount > outstanding + 0.01) {
@@ -605,6 +692,7 @@ export async function paySupplierInvoiceAction(formData: FormData) {
   }
 
   let paymentNo = "";
+  let cashPaymentNo = "";
   let newStatus = "PARTIAL_PAID";
   try {
     await prisma.$transaction(async (tx) => {
@@ -619,15 +707,32 @@ export async function paySupplierInvoiceAction(formData: FormData) {
       await tx.supplierPayment.create({
         data: { paymentNo, invoiceId: invoice.id, amount: d.amount, note: `Thanh toán NCC ${invoice.supplier.name} — HĐ ${invoice.invoiceNo}`, createdBy: user.name },
       });
+      if (effectiveProjectId) {
+        // Ghi nhận dòng tiền chi thực tế (OUTBOUND_AP) vào dự án để P&L/cashflow khớp
+        cashPaymentNo = await nextDocNo(tx, "PC");
+        await tx.payment.create({
+          data: {
+            paymentNo: cashPaymentNo,
+            direction: "OUTBOUND_AP",
+            projectId: effectiveProjectId,
+            targetType: "SUPPLIER",
+            targetName: invoice.supplier.name,
+            referenceDocNo: paymentNo,
+            amount: d.amount,
+            paymentDate: new Date(),
+            notes: `Thanh toán NCC ${invoice.supplier.name} — HĐ ${invoice.invoiceNo} (${paymentNo})`,
+          },
+        });
+      }
       await writeAudit(
         {
           actor: user,
           action: "SUPPLIER_INVOICE_PAID",
           entityType: "PURCHASE_INVOICE",
           entityId: invoice.id,
-          projectId: invoice.projectId,
-          summary: `${user.name} thanh toán NCC ${invoice.supplier.name} ${Math.round(d.amount).toLocaleString("vi-VN")} đ cho HĐ ${invoice.invoiceNo} (phiếu ${paymentNo})`,
-          metadata: { invoiceNo: invoice.invoiceNo, amount: d.amount, paymentNo, status },
+          projectId: effectiveProjectId,
+          summary: `${user.name} thanh toán NCC ${invoice.supplier.name} ${Math.round(d.amount).toLocaleString("vi-VN")} đ cho HĐ ${invoice.invoiceNo} (phiếu ${paymentNo}${cashPaymentNo ? `, dòng tiền ${cashPaymentNo}` : ""})`,
+          metadata: { invoiceNo: invoice.invoiceNo, amount: d.amount, paymentNo, cashPaymentNo: cashPaymentNo || null, status, projectId: effectiveProjectId },
         },
         tx
       );
@@ -637,7 +742,7 @@ export async function paySupplierInvoiceAction(formData: FormData) {
     return { ok: false as const, error: error instanceof Error ? error.message : "Không thanh toán được hóa đơn NCC" };
   }
 
-  revalidateProcurement(invoice.projectId);
+  revalidateProcurement(invoice.projectId ?? effectiveProjectId);
   return {
     ok: true as const,
     message: `Đã thanh toán ${Math.round(d.amount).toLocaleString("vi-VN")} đ cho HĐ ${invoice.invoiceNo} (phiếu ${paymentNo}) — ${newStatus === "PAID" ? "đã tất toán" : "còn nợ"}`,

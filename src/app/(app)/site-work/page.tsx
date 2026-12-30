@@ -1,4 +1,8 @@
-import { approveDailySiteReportAction, deleteDailySiteReportAction } from "@/app/actions";
+import {
+  approveDailySiteReportAction,
+  deleteDailySiteReportAction,
+  rejectDailySiteReportAction,
+} from "@/app/actions";
 import { ActionButton } from "@/components/edit-modal";
 import { DsrForm } from "@/components/dsr-form";
 import { PayrollLockControls } from "@/components/payroll-lock-controls";
@@ -7,6 +11,7 @@ import { TimesheetsGrid, type TimesheetGridRow } from "@/components/timesheet-gr
 import { InlineActionButton } from "@/components/wallet-inline-actions";
 import { getSession } from "@/lib/auth";
 import { formatDateVi, formatNumber, formatVnd } from "@/lib/format";
+import { getAccessibleProjectIds } from "@/lib/project-access";
 import { getSiteWorkWorkspace } from "@/lib/queries/erp-queries";
 
 export const dynamic = "force-dynamic";
@@ -18,7 +23,9 @@ const SHIFT_LABELS: Record<string, string> = {
 };
 
 export default async function SiteWorkPage() {
-  const [data, session] = await Promise.all([getSiteWorkWorkspace(), getSession()]);
+  const session = await getSession();
+  const accessibleProjectIds = session ? await getAccessibleProjectIds(session.user) : null;
+  const data = await getSiteWorkWorkspace(accessibleProjectIds);
   const role = session?.user.role ?? "";
   const canApproveDsr = role === "DIRECTOR" || role === "PM_SITE";
   const canLockPayroll = role === "DIRECTOR" || role === "ACCOUNTING";
@@ -174,11 +181,20 @@ export default async function SiteWorkPage() {
                     )}
                     <StatusBadge value={dsr.status} />
                     {dsr.status === "SUBMITTED" && canApproveDsr && (
-                      <InlineActionButton
-                        action={approveDailySiteReportAction}
-                        fields={{ dsrId: dsr.id }}
-                        label="Duyệt DSR"
-                      />
+                      <>
+                        <InlineActionButton
+                          action={approveDailySiteReportAction}
+                          fields={{ dsrId: dsr.id }}
+                          label="Duyệt DSR"
+                        />
+                        <ActionButton
+                          action={rejectDailySiteReportAction}
+                          fields={{ dsrId: dsr.id }}
+                          label="Từ chối"
+                          confirmText={`Từ chối nhật ký ${dsr.reportNo}? DSR sẽ không được cộng tiến độ/lương/chi phí.`}
+                          className="rounded-full border border-amber-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-700 hover:bg-amber-50 disabled:opacity-50"
+                        />
+                      </>
                     )}
                     {(role === "DIRECTOR" || (role === "PM_SITE" && dsr.status !== "APPROVED")) && (
                       <ActionButton
@@ -191,13 +207,16 @@ export default async function SiteWorkPage() {
                     )}
                   </div>
                 </div>
-                {(dsr.approvedBy || dsr.issuesBlockers || photos.length > 0) && (
+                {(dsr.approvedBy || dsr.rejectReason || dsr.issuesBlockers || photos.length > 0) && (
                   <div className="mt-2 space-y-1.5 rounded-lg bg-white px-3 py-2 text-[11px] text-slate-600">
                     {dsr.approvedBy && (
                       <p>
                         Duyệt bởi: <strong className="text-slate-800">{dsr.approvedBy}</strong>
                         {dsr.approvedAt ? ` · ${formatDateVi(dsr.approvedAt)}` : ""}
                       </p>
+                    )}
+                    {dsr.rejectReason && (
+                      <p className="text-rose-700">Lý do từ chối: {dsr.rejectReason}</p>
                     )}
                     {dsr.issuesBlockers && (
                       <p className="text-amber-800">Vướng mắc: {dsr.issuesBlockers}</p>

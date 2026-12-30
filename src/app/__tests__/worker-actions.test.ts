@@ -71,7 +71,7 @@ describe("updateWorkerAction", () => {
 
     const result = await updateWorkerAction(workerForm());
 
-    expect(requireRoleMock).toHaveBeenCalledWith(["DIRECTOR", "PM_SITE"]);
+    expect(requireRoleMock).toHaveBeenCalledWith(["DIRECTOR", "DESIGN", "PM_SITE"]);
     expect(result).toEqual({
       ok: false,
       error: "Bạn không có quyền thực hiện thao tác này với vai trò hiện tại.",

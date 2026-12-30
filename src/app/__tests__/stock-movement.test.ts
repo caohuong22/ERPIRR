@@ -11,6 +11,7 @@ const {
     docSequence: { upsert: vi.fn() },
     boqVersion: { findFirst: vi.fn() },
     stockMovement: { findMany: vi.fn(), create: vi.fn() },
+    stockMovementLine: { findMany: vi.fn() },
     stockBalance: { findFirst: vi.fn(), update: vi.fn(), create: vi.fn() },
     auditLog: { create: vi.fn() },
   };
@@ -102,6 +103,7 @@ beforeEach(() => {
   txMock.stockMovement.create.mockResolvedValue({ id: "mov-1" });
   txMock.boqVersion.findFirst.mockResolvedValue(null);
   txMock.stockMovement.findMany.mockResolvedValue([]);
+  txMock.stockMovementLine.findMany.mockResolvedValue([]);
 });
 
 describe("createStockMovementAction", () => {

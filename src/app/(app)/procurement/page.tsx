@@ -16,14 +16,9 @@ export default async function ProcurementPage() {
   if (!session) redirect("/login");
   const role = session.user.role;
 
-  const [data, accessibleIds] = await Promise.all([
-    getProcurementWorkspace(),
-    getAccessibleProjectIds(session.user),
-  ]);
-  const allowedProjects =
-    accessibleIds === null
-      ? data.projects
-      : data.projects.filter((p) => accessibleIds.includes(p.id));
+  const accessibleIds = await getAccessibleProjectIds(session.user);
+  const data = await getProcurementWorkspace(accessibleIds);
+  const allowedProjects = data.projects;
 
   const mrRows: MrGridRow[] = data.materialRequests.map((mr) => ({
     id: mr.id,

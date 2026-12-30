@@ -51,6 +51,13 @@ export async function createWarrantyRecordAction(formData: FormData) {
   if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime()) || endDate <= startDate) {
     return { ok: false as const, error: "Ngày bảo hành không hợp lệ (kết thúc phải sau bắt đầu)" };
   }
+  let nextPmDate: Date | null = null;
+  if (d.nextPmDate) {
+    nextPmDate = new Date(d.nextPmDate);
+    if (Number.isNaN(nextPmDate.getTime())) {
+      return { ok: false as const, error: "Ngày bảo trì kế tiếp không hợp lệ" };
+    }
+  }
 
   const record = await prisma.warrantyRecord.create({
     data: {
@@ -59,7 +66,7 @@ export async function createWarrantyRecordAction(formData: FormData) {
       startDate,
       endDate,
       maintenanceFrequency: d.maintenanceFrequency,
-      nextPmDate: d.nextPmDate ? new Date(d.nextPmDate) : null,
+      nextPmDate,
     },
   });
   await writeAudit({
@@ -112,6 +119,14 @@ export async function createServiceTicketAction(formData: FormData) {
     }
   }
 
+  let scheduledDate: Date | null = null;
+  if (d.scheduledDate) {
+    scheduledDate = new Date(d.scheduledDate);
+    if (Number.isNaN(scheduledDate.getTime())) {
+      return { ok: false as const, error: "Ngày hẹn xử lý không hợp lệ" };
+    }
+  }
+
   let ticketNo = "";
   await prisma.$transaction(async (tx) => {
     ticketNo = await nextDocNo(tx, "ST");
@@ -123,7 +138,7 @@ export async function createServiceTicketAction(formData: FormData) {
         ticketType: d.ticketType,
         issueDescription: d.issueDescription,
         assignedTo: d.assignedTo?.trim() || null,
-        scheduledDate: d.scheduledDate ? new Date(d.scheduledDate) : null,
+        scheduledDate,
         chargeAmount: d.chargeAmount,
         status: "OPEN",
       },
@@ -164,32 +179,113 @@ export async function resolveServiceTicketAction(formData: FormData) {
     return { ok: false as const, error: "Dữ liệu hoàn tất ticket không hợp lệ" };
   }
   const d = parsed.data;
-  const ticket = await prisma.serviceTicket.findUnique({ where: { id: d.ticketId } });
+  const ticket = await prisma.serviceTicket.findUnique({
+    where: { id: d.ticketId },
+    include: {
+      project: { select: { customer: { select: { name: true } } } },
+      warrantyRecord: true,
+    },
+  });
   if (!ticket) return { ok: false as const, error: "Không tìm thấy ticket" };
   if (!(await canAccessProject(user, ticket.projectId))) {
     return { ok: false as const, error: "Bạn chưa được phân công vào dự án này." };
   }
 
-  const updated = await prisma.serviceTicket.updateMany({
-    where: { id: ticket.id, status: { not: "RESOLVED" } },
-    data: {
-      status: "RESOLVED",
-      resolvedAt: new Date(),
-      partsUsedCost: d.partsUsedCost,
-      chargeAmount: d.chargeAmount,
-    },
-  });
-  if (updated.count !== 1) return { ok: false as const, error: "Ticket đã được xử lý trước đó" };
+  let expenseNo = "";
+  let paymentNo = "";
+  try {
+    await prisma.$transaction(async (tx) => {
+      const updated = await tx.serviceTicket.updateMany({
+        where: { id: ticket.id, status: { not: "RESOLVED" } },
+        data: {
+          status: "RESOLVED",
+          resolvedAt: new Date(),
+          partsUsedCost: d.partsUsedCost,
+          chargeAmount: d.chargeAmount,
+        },
+      });
+      if (updated.count !== 1) throw new Error("Ticket đã được xử lý trước đó");
 
-  await writeAudit({
-    actor: user,
-    action: "SERVICE_TICKET_RESOLVED",
-    entityType: "SERVICE_TICKET",
-    entityId: ticket.id,
-    projectId: ticket.projectId,
-    summary: `${user.name} hoàn tất ticket ${ticket.ticketNo} (vật tư ${Math.round(d.partsUsedCost).toLocaleString("vi-VN")} đ, thu phí ${Math.round(d.chargeAmount).toLocaleString("vi-VN")} đ)`,
-    metadata: { ticketNo: ticket.ticketNo, partsUsedCost: d.partsUsedCost, chargeAmount: d.chargeAmount },
-  });
+      // Vật tư sửa chữa tính vào chi phí dự án
+      if (d.partsUsedCost > 0) {
+        expenseNo = await nextDocNo(tx, "CP");
+        await tx.projectExpense.create({
+          data: {
+            expenseNo,
+            projectId: ticket.projectId,
+            submittedBy: user.name,
+            expenseCategory: "SITE_OVERHEAD",
+            description: `Vật tư bảo hành / dịch vụ — ticket ${ticket.ticketNo}`,
+            amount: d.partsUsedCost,
+            expenseDate: new Date(),
+            status: "APPROVED",
+            approvedBy: user.name,
+          },
+        });
+      }
+
+      // Phí dịch vụ thu được ghi nhận vào dòng tiền thu của dự án
+      if (d.chargeAmount > 0) {
+        paymentNo = await nextDocNo(tx, "PT");
+        await tx.payment.create({
+          data: {
+            paymentNo,
+            direction: "INBOUND_AR",
+            projectId: ticket.projectId,
+            targetType: "CUSTOMER",
+            targetName: ticket.project.customer.name,
+            referenceDocNo: ticket.ticketNo,
+            amount: d.chargeAmount,
+            paymentDate: new Date(),
+            notes: `Thu phí bảo hành / dịch vụ ticket ${ticket.ticketNo}`,
+          },
+        });
+      }
+
+      // Ticket bảo trì định kỳ: tự dời lần bảo trì kế tiếp theo chu kỳ
+      if (ticket.ticketType === "SCHEDULED_PM" && ticket.warrantyRecord) {
+        const freq = ticket.warrantyRecord.maintenanceFrequency;
+        const months = freq === "MONTHLY" ? 1 : freq === "QUARTERLY" ? 3 : 0;
+        if (months > 0) {
+          const now = new Date();
+          const base =
+            ticket.warrantyRecord.nextPmDate && ticket.warrantyRecord.nextPmDate > now
+              ? ticket.warrantyRecord.nextPmDate
+              : now;
+          const next = new Date(base);
+          next.setMonth(next.getMonth() + months);
+          await tx.warrantyRecord.update({
+            where: { id: ticket.warrantyRecord.id },
+            data: { nextPmDate: next },
+          });
+        }
+      }
+
+      await writeAudit(
+        {
+          actor: user,
+          action: "SERVICE_TICKET_RESOLVED",
+          entityType: "SERVICE_TICKET",
+          entityId: ticket.id,
+          projectId: ticket.projectId,
+          summary: `${user.name} hoàn tất ticket ${ticket.ticketNo} (vật tư ${Math.round(d.partsUsedCost).toLocaleString("vi-VN")} đ, thu phí ${Math.round(d.chargeAmount).toLocaleString("vi-VN")} đ)`,
+          metadata: {
+            ticketNo: ticket.ticketNo,
+            partsUsedCost: d.partsUsedCost,
+            chargeAmount: d.chargeAmount,
+            expenseNo: expenseNo || null,
+            paymentNo: paymentNo || null,
+          },
+        },
+        tx
+      );
+    });
+  } catch (error) {
+    return {
+      ok: false as const,
+      error: error instanceof Error ? error.message : "Không hoàn tất được ticket",
+    };
+  }
   revalidateWarranty(ticket.projectId);
   return { ok: true as const };
 }

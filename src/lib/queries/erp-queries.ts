@@ -1,4 +1,5 @@
 import { computeProjectBoqAllowance, type ProjectBoqAllowance } from "@/lib/boq";
+import { getAveragePurchaseCosts } from "@/lib/costing";
 import { prisma } from "@/lib/db";
 import { explodeBoqMaterialTakeoff } from "@/lib/domain/irrigation-math";
 import {
@@ -53,7 +54,11 @@ async function buildProjectFinanceSummary(projectId: string) {
       include: { lines: true },
     }),
     prisma.laborTimesheet.findMany({
-      where: { projectId },
+      // Chỉ tính lương đã được duyệt: phiếu có DSR phải ở trạng thái APPROVED
+      where: {
+        projectId,
+        OR: [{ dsrId: null }, { dsr: { status: "APPROVED" } }],
+      },
       include: { worker: true },
     }),
     prisma.subcontractOrder.findMany({
@@ -337,19 +342,25 @@ export async function getProjectDetail(projectId: string) {
   };
 }
 
-export async function getSiteWorkWorkspace() {
+export async function getSiteWorkWorkspace(accessibleProjectIds?: string[] | null) {
+  const restricted = Array.isArray(accessibleProjectIds);
+  const projectWhere = restricted ? { id: { in: accessibleProjectIds! } } : {};
+  const childWhere = restricted ? { projectId: { in: accessibleProjectIds! } } : {};
+
   const [projects, tasks, zones, workItems, workers, subcontractors, reports, timesheets, payrollLocks] =
     await Promise.all([
-      prisma.project.findMany({ orderBy: { code: "asc" } }),
+      prisma.project.findMany({ where: projectWhere, orderBy: { code: "asc" } }),
       prisma.projectTask.findMany({
+        where: childWhere,
         include: { zone: true, project: true },
         orderBy: { phaseCode: "asc" },
       }),
-      prisma.irrigationZone.findMany({ orderBy: { zoneCode: "asc" } }),
+      prisma.irrigationZone.findMany({ where: childWhere, orderBy: { zoneCode: "asc" } }),
       prisma.workItemCatalog.findMany({ orderBy: { code: "asc" } }),
       prisma.worker.findMany({ where: { isActive: true }, orderBy: { code: "asc" } }),
       prisma.subcontractor.findMany({ orderBy: { code: "asc" } }),
       prisma.dailySiteReport.findMany({
+        where: childWhere,
         include: {
           project: true,
           workLogs: { include: { zone: true, workItem: true, subcontractor: true } },
@@ -360,6 +371,7 @@ export async function getSiteWorkWorkspace() {
         take: 15,
       }),
       prisma.laborTimesheet.findMany({
+        where: childWhere,
         include: {
           worker: true,
           project: { select: { code: true, name: true } },
@@ -384,7 +396,12 @@ export async function getSiteWorkWorkspace() {
   };
 }
 
-export async function getWarehouseWorkspace() {
+export async function getWarehouseWorkspace(accessibleProjectIds?: string[] | null) {
+  const restricted = Array.isArray(accessibleProjectIds);
+  const projectWhere = restricted ? { id: { in: accessibleProjectIds! } } : {};
+  const movementWhere = restricted
+    ? { OR: [{ projectId: { in: accessibleProjectIds! } }, { projectId: null }] }
+    : {};
   const [items, warehouses, balances, movements, projects] = await Promise.all([
     prisma.item.findMany({
       include: {
@@ -399,6 +416,7 @@ export async function getWarehouseWorkspace() {
       include: { warehouse: true, item: true },
     }),
     prisma.stockMovement.findMany({
+      where: movementWhere,
       include: {
         project: true,
         fromWarehouse: true,
@@ -408,31 +426,52 @@ export async function getWarehouseWorkspace() {
       orderBy: { postedAt: "desc" },
       take: 120,
     }),
-    prisma.project.findMany({ orderBy: { code: "asc" } }),
+    prisma.project.findMany({ where: projectWhere, orderBy: { code: "asc" } }),
   ]);
 
-  const allowanceResults = await Promise.all(
-    projects.map((p) => computeProjectBoqAllowance(prisma, p.id))
-  );
+  const [allowanceResults, avgCosts] = await Promise.all([
+    Promise.all(projects.map((p) => computeProjectBoqAllowance(prisma, p.id))),
+    getAveragePurchaseCosts(prisma, items.map((i) => i.id)),
+  ]);
   const boqAllowances = allowanceResults.flatMap((r) => r.rows);
 
-  return { items, warehouses, balances, movements, projects, boqAllowances };
+  return { items, warehouses, balances, movements, projects, boqAllowances, avgCosts };
 }
 
-export async function getQaqcWorkspace() {
+export async function getQaqcWorkspace(accessibleProjectIds?: string[] | null) {
+  const restricted = Array.isArray(accessibleProjectIds);
+  const projectWhere = restricted ? { id: { in: accessibleProjectIds! } } : {};
+  const childWhere = restricted ? { projectId: { in: accessibleProjectIds! } } : {};
   const [forms, projects, zones] = await Promise.all([
     prisma.qaqcForm.findMany({
+      where: childWhere,
       include: { project: true, zone: true },
       orderBy: { createdAt: "desc" },
     }),
-    prisma.project.findMany({ orderBy: { code: "asc" } }),
-    prisma.irrigationZone.findMany({ orderBy: { zoneCode: "asc" } }),
+    prisma.project.findMany({ where: projectWhere, orderBy: { code: "asc" } }),
+    prisma.irrigationZone.findMany({ where: childWhere, orderBy: { zoneCode: "asc" } }),
   ]);
 
   return { forms, projects, zones };
 }
 
-export async function getWalletWorkspace(userId: string) {
+export async function getWalletWorkspace(
+  viewer: { id: string; role: string },
+  accessibleProjectIds?: string[] | null
+) {
+  const userId = viewer.id;
+  // Chỉ Giám đốc & Kế toán được xem toàn bộ ví/phiếu của công ty; vai trò khác chỉ thấy ví của mình
+  const canViewAll = viewer.role === "DIRECTOR" || viewer.role === "ACCOUNTING";
+  const restricted = Array.isArray(accessibleProjectIds);
+  const projectWhere = restricted ? { id: { in: accessibleProjectIds! } } : {};
+  const myWalletLookup = await prisma.engineerWallet.findUnique({
+    where: { userId },
+    select: { id: true },
+  });
+  const myWalletId = myWalletLookup?.id ?? "__none__";
+  const walletWhere = canViewAll ? {} : { userId };
+  const ownWalletWhere = canViewAll ? {} : { walletId: myWalletId };
+
   const [
     projects,
     categories,
@@ -445,7 +484,7 @@ export async function getWalletWorkspace(userId: string) {
     myWallet,
     walletTransactions,
   ] = await Promise.all([
-    prisma.project.findMany({ orderBy: { code: "asc" }, select: { id: true, code: true, name: true } }),
+    prisma.project.findMany({ where: projectWhere, orderBy: { code: "asc" }, select: { id: true, code: true, name: true } }),
     prisma.cashCategory.findMany({
       orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
       select: {
@@ -461,10 +500,12 @@ export async function getWalletWorkspace(userId: string) {
       },
     }),
     prisma.engineerWallet.findMany({
+      where: walletWhere,
       include: { user: { select: { id: true, name: true, email: true, role: true } } },
       orderBy: { balance: "desc" },
     }),
     prisma.cashAdvanceRequest.findMany({
+      where: ownWalletWhere,
       include: {
         wallet: { include: { user: { select: { name: true, email: true } } } },
         project: { select: { id: true, code: true, name: true } },
@@ -473,6 +514,7 @@ export async function getWalletWorkspace(userId: string) {
       take: 30,
     }),
     prisma.expenseClaim.findMany({
+      where: ownWalletWhere,
       include: {
         wallet: { include: { user: { select: { name: true, email: true } } } },
         project: { select: { id: true, code: true, name: true } },
@@ -482,6 +524,9 @@ export async function getWalletWorkspace(userId: string) {
       take: 30,
     }),
     prisma.walletTransfer.findMany({
+      where: canViewAll
+        ? {}
+        : { OR: [{ fromWalletId: myWalletId }, { toWalletId: myWalletId }] },
       include: {
         fromWallet: { include: { user: { select: { id: true, name: true } } } },
         toWallet: { include: { user: { select: { id: true, name: true } } } },
@@ -505,6 +550,7 @@ export async function getWalletWorkspace(userId: string) {
       },
     }),
     prisma.walletTransaction.findMany({
+      where: canViewAll ? {} : { walletId: myWalletId },
       include: {
         wallet: { include: { user: { select: { name: true } } } },
         project: { select: { code: true } },
@@ -519,19 +565,23 @@ export async function getWalletWorkspace(userId: string) {
   };
 }
 
-export async function getWorkforceWorkspace() {
+export async function getWorkforceWorkspace(accessibleProjectIds?: string[] | null) {
+  const restricted = Array.isArray(accessibleProjectIds);
+  const projectWhere = restricted ? { id: { in: accessibleProjectIds! } } : {};
+  const childWhere = restricted ? { projectId: { in: accessibleProjectIds! } } : {};
   const [workers, subcontractors, workItems, settlements, projects] =
     await Promise.all([
       prisma.worker.findMany({
         include: {
-          timesheets: { include: { project: true }, orderBy: { workDate: "desc" } },
-          settlements: { include: { project: true }, orderBy: { paidAt: "desc" } },
+          timesheets: { where: childWhere, include: { project: true }, orderBy: { workDate: "desc" } },
+          settlements: { where: childWhere, include: { project: true }, orderBy: { paidAt: "desc" } },
         },
         orderBy: { code: "asc" },
       }),
       prisma.subcontractor.findMany({
         include: {
           orders: {
+            where: childWhere,
             include: { project: true, progressRecords: true },
           },
         },
@@ -539,10 +589,11 @@ export async function getWorkforceWorkspace() {
       }),
       prisma.workItemCatalog.findMany({ orderBy: { code: "asc" } }),
       prisma.laborAdvanceSettlement.findMany({
+        where: childWhere,
         include: { worker: true, project: true },
         orderBy: { docNo: "desc" },
       }),
-      prisma.project.findMany({ orderBy: { code: "asc" } }),
+      prisma.project.findMany({ where: projectWhere, orderBy: { code: "asc" } }),
     ]);
 
   return { workers, subcontractors, workItems, settlements, projects };
@@ -1060,14 +1111,19 @@ export async function getMobileExpenseFormData(
   return { projects, categories, templates };
 }
 
-export async function getWarrantyWorkspace() {
+export async function getWarrantyWorkspace(accessibleProjectIds?: string[] | null) {
+  const restricted = Array.isArray(accessibleProjectIds);
+  const projectWhere = restricted ? { id: { in: accessibleProjectIds! } } : {};
+  const childWhere = restricted ? { projectId: { in: accessibleProjectIds! } } : {};
   const [projects, contracts, warranties, tickets] = await Promise.all([
-    prisma.project.findMany({ orderBy: { code: "asc" }, select: { id: true, code: true, name: true } }),
+    prisma.project.findMany({ where: projectWhere, orderBy: { code: "asc" }, select: { id: true, code: true, name: true } }),
     prisma.contract.findMany({
+      where: childWhere,
       include: { project: { select: { code: true, name: true } } },
       orderBy: { contractNo: "asc" },
     }),
     prisma.warrantyRecord.findMany({
+      where: childWhere,
       include: {
         project: { select: { code: true, name: true } },
         contract: { select: { contractNo: true } },
@@ -1076,6 +1132,7 @@ export async function getWarrantyWorkspace() {
       orderBy: { endDate: "desc" },
     }),
     prisma.serviceTicket.findMany({
+      where: childWhere,
       include: {
         project: { select: { code: true, name: true } },
         warrantyRecord: { select: { contract: { select: { contractNo: true } } } },
@@ -1086,7 +1143,10 @@ export async function getWarrantyWorkspace() {
   return { projects, contracts, warranties, tickets };
 }
 
-export async function getProcurementWorkspace() {
+export async function getProcurementWorkspace(accessibleProjectIds?: string[] | null) {
+  const restricted = Array.isArray(accessibleProjectIds);
+  const projectWhere = restricted ? { id: { in: accessibleProjectIds! } } : {};
+  const childWhere = restricted ? { projectId: { in: accessibleProjectIds! } } : {};
   const [suppliers, items, projects, warehouses, materialRequests, purchaseOrders, purchaseInvoices] =
     await Promise.all([
       prisma.supplier.findMany({ orderBy: { code: "asc" } }),
@@ -1104,9 +1164,10 @@ export async function getProcurementWorkspace() {
           category: true,
         },
       }),
-      prisma.project.findMany({ orderBy: { code: "asc" }, select: { id: true, code: true, name: true } }),
+      prisma.project.findMany({ where: projectWhere, orderBy: { code: "asc" }, select: { id: true, code: true, name: true } }),
       prisma.warehouse.findMany({ orderBy: { code: "asc" } }),
       prisma.materialRequest.findMany({
+        where: childWhere,
         include: {
           project: { select: { code: true, name: true } },
           lines: { include: { item: { select: { sku: true, name: true } } } },
@@ -1116,6 +1177,7 @@ export async function getProcurementWorkspace() {
         take: 120,
       }),
       prisma.purchaseOrder.findMany({
+        where: childWhere,
         include: {
           supplier: { select: { name: true } },
           project: { select: { code: true } },
@@ -1126,6 +1188,7 @@ export async function getProcurementWorkspace() {
         take: 120,
       }),
       prisma.purchaseInvoice.findMany({
+        where: childWhere,
         include: {
           supplier: { select: { name: true } },
           project: { select: { code: true } },

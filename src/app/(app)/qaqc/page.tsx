@@ -6,15 +6,15 @@ import {
   type QaqcGridRow,
 } from "@/components/qaqc-grid";
 import { getSession } from "@/lib/auth";
+import { getAccessibleProjectIds } from "@/lib/project-access";
 import { getQaqcWorkspace } from "@/lib/queries/erp-queries";
 
 export const dynamic = "force-dynamic";
 
 export default async function QaqcPage() {
-  const [{ forms, projects, zones }, session] = await Promise.all([
-    getQaqcWorkspace(),
-    getSession(),
-  ]);
+  const session = await getSession();
+  const accessibleProjectIds = session ? await getAccessibleProjectIds(session.user) : null;
+  const { forms, projects, zones } = await getQaqcWorkspace(accessibleProjectIds);
   const role = session?.user.role ?? "";
   const canEdit = role === "DIRECTOR" || role === "PM_SITE" || role === "DESIGN";
 
@@ -53,8 +53,10 @@ export default async function QaqcPage() {
       payloadEntries,
       testPressureBar: num(parsedPayload.testPressureBar),
       durationMinutes: num(parsedPayload.durationMinutes),
+      testResult: str(parsedPayload.result),
       measuredFlowM3h: num(parsedPayload.measuredFlowM3h),
       controllerProgram: str(parsedPayload.controllerProgram),
+      coverageCheck: str(parsedPayload.coverageCheck),
       zones: zones
         .filter((z) => z.projectId === f.projectId)
         .map((z) => ({ id: z.id, zoneCode: z.zoneCode, zoneName: z.zoneName })),

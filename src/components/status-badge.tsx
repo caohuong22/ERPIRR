@@ -14,6 +14,7 @@ const STATUS_STYLES: Record<string, { label: string; classes: string }> = {
   APPROVED: { label: "Đã duyệt", classes: "bg-emerald-50 text-emerald-700 border-emerald-200" },
   DRAFT: { label: "Bản nháp", classes: "bg-slate-100 text-slate-700 border-slate-200" },
   SUBMITTED: { label: "Chờ duyệt", classes: "bg-amber-50 text-amber-700 border-amber-200" },
+  SUPERSEDED: { label: "Bị thay thế", classes: "bg-slate-100 text-slate-500 border-slate-200" },
   PAID: { label: "Đã thanh toán", classes: "bg-emerald-50 text-emerald-700 border-emerald-200" },
   INVOICED: { label: "Đã xuất IPC", classes: "bg-sky-50 text-sky-700 border-sky-200" },
   PENDING: { label: "Chờ thực hiện", classes: "bg-slate-100 text-slate-600 border-slate-200" },

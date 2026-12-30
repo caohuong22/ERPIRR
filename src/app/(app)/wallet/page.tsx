@@ -16,6 +16,7 @@ import {
 } from "@/components/wallet-grids";
 import { getSession } from "@/lib/auth";
 import { formatVnd } from "@/lib/format";
+import { getAccessibleProjectIds } from "@/lib/project-access";
 import { getWalletWorkspace } from "@/lib/queries/erp-queries";
 import { ROLE_LABELS } from "@/lib/roles";
 
@@ -25,7 +26,8 @@ export default async function WalletPage() {
   const session = await getSession();
   if (!session) redirect("/login");
   const role = session.user.role;
-  const data = await getWalletWorkspace(session.user.id);
+  const accessibleProjectIds = await getAccessibleProjectIds(session.user);
+  const data = await getWalletWorkspace(session.user, accessibleProjectIds);
   const {
     projects,
     categories,
@@ -170,7 +172,9 @@ export default async function WalletPage() {
           <p className="mt-1 text-xs text-slate-500">Trần tạm ứng Giám đốc/Kế toán cấu hình cho ví</p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-          <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Tổng số dư ví toàn công ty</span>
+          <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            {role === "DIRECTOR" || role === "ACCOUNTING" ? "Tổng số dư ví toàn công ty" : "Tổng số dư ví của tôi"}
+          </span>
           <p className={`mt-2 text-2xl font-bold ${totalCompanyBalance < 0 ? "text-rose-600" : "text-emerald-700"}`}>
             {formatVnd(totalCompanyBalance)}
           </p>

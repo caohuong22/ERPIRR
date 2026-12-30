@@ -4,6 +4,7 @@ import { StatusBadge } from "@/components/status-badge";
 import { MobileAdvanceForm } from "@/components/mobile-advance-form";
 import { getSession } from "@/lib/auth";
 import { formatDateVi, formatVnd } from "@/lib/format";
+import { getAccessibleProjectIds } from "@/lib/project-access";
 import { getWalletWorkspace } from "@/lib/queries/erp-queries";
 
 export const dynamic = "force-dynamic";
@@ -21,7 +22,8 @@ export default async function MobileWalletPage() {
   const session = await getSession();
   if (!session) redirect("/login?next=/m/vi");
   const role = session.user.role;
-  const data = await getWalletWorkspace(session.user.id);
+  const accessibleProjectIds = await getAccessibleProjectIds(session.user);
+  const data = await getWalletWorkspace(session.user, accessibleProjectIds);
   const { myWallet, advances, claims, projects } = data;
 
   const myAdvances = myWallet ? advances.filter((a) => a.walletId === myWallet.id) : [];

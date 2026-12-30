@@ -19,6 +19,7 @@ import {
 import { getSession } from "@/lib/auth";
 import { splitBaseQtyToPacks } from "@/lib/domain/irrigation-math";
 import { formatCompactVnd, formatNumber } from "@/lib/format";
+import { getAccessibleProjectIds } from "@/lib/project-access";
 import { getWarehouseWorkspace } from "@/lib/queries/erp-queries";
 
 export const dynamic = "force-dynamic";
@@ -32,8 +33,10 @@ const MOVEMENT_LABELS: Record<string, string> = {
 };
 
 export default async function WarehousePage() {
-  const [{ items, warehouses, balances, movements, projects, boqAllowances }, session] =
-    await Promise.all([getWarehouseWorkspace(), getSession()]);
+  const session = await getSession();
+  const accessibleProjectIds = session ? await getAccessibleProjectIds(session.user) : null;
+  const { items, warehouses, balances, movements, projects, boqAllowances, avgCosts } =
+    await getWarehouseWorkspace(accessibleProjectIds);
   const role = session?.user.role ?? "";
   const canOverrideBoq = role === "DIRECTOR";
   const canManageWarehouse = role === "DIRECTOR" || role === "WAREHOUSE";
@@ -73,7 +76,7 @@ export default async function WarehousePage() {
           return `${pack.fullPacks} × ${conv.uomName} + ${formatNumber(pack.remainderBaseQty)} ${b.item.baseUom} lẻ`;
         })()
       : "—";
-    const unitCost = meta?.standardCost ?? 0;
+    const unitCost = avgCosts.get(b.itemId) ?? meta?.standardCost ?? 0;
     return {
       id: b.id,
       warehouseCode: b.warehouse.code,

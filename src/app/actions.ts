@@ -5,6 +5,7 @@ import { z } from "zod";
 import { ACCESS_DENIED_MESSAGE, requireRole } from "@/lib/auth";
 import { writeAudit } from "@/lib/audit";
 import { computeProjectBoqAllowance } from "@/lib/boq";
+import { getAveragePurchaseCosts } from "@/lib/costing";
 import { prisma } from "@/lib/db";
 import { nextDocNo } from "@/lib/doc-number";
 import { canAccessProject, getProjectMemberRole } from "@/lib/project-access";
@@ -54,10 +55,12 @@ export async function createProjectAction(formData: FormData) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Dữ liệu không hợp lệ" };
   }
 
-  const [province, commune] = await Promise.all([
+  const [province, commune, customer] = await Promise.all([
     prisma.province.findUnique({ where: { code: parsed.data.provinceCode } }),
     prisma.commune.findUnique({ where: { code: parsed.data.communeCode } }),
+    prisma.customer.findUnique({ where: { id: parsed.data.customerId } }),
   ]);
+  if (!customer) return { ok: false, error: "Khách hàng / chủ đầu tư không tồn tại" };
   if (!province) return { ok: false, error: "Tỉnh/Thành phố không tồn tại" };
   if (!commune || commune.provinceCode !== province.code) {
     return { ok: false, error: "Xã/Phường không thuộc Tỉnh/Thành phố đã chọn" };
@@ -310,7 +313,9 @@ const createDsrSchema = z.object({
   weatherPm: z.enum(["SUNNY", "CLOUDY", "RAIN"]),
   workLogsJson: z.string().min(2, "Thêm ít nhất 1 dòng công tác"),
   workersJson: z.string().min(2, "Thêm ít nhất 1 dòng chấm công"),
-  expenseCategory: z.string().optional(),
+  expenseCategory: z
+    .enum(["EQUIPMENT_RENTAL", "LOCAL_PURCHASE", "FUEL", "TRAVEL", "SITE_OVERHEAD"])
+    .optional(),
   expenseAmount: z.coerce.number().min(0).default(0),
   expenseDescription: z.string().optional(),
   issuesBlockers: z.string().optional(),
@@ -422,6 +427,44 @@ export async function createDailySiteReportAction(formData: FormData) {
     }
   }
 
+  // Kiểm tra task / zone / work item của từng dòng công tác đều thuộc đúng dự án
+  const logZoneIds = Array.from(
+    new Set(workLogs.map((l) => l.zoneId).filter((v): v is string => Boolean(v)))
+  );
+  const logTaskIds = Array.from(
+    new Set(workLogs.map((l) => l.taskId).filter((v): v is string => Boolean(v)))
+  );
+  const logWorkItemIds = Array.from(
+    new Set(workLogs.map((l) => l.workItemId).filter((v): v is string => Boolean(v)))
+  );
+  const [logZones, logTasks, logWorkItems] = await Promise.all([
+    logZoneIds.length
+      ? prisma.irrigationZone.findMany({ where: { id: { in: logZoneIds } }, select: { id: true, projectId: true } })
+      : Promise.resolve([]),
+    logTaskIds.length
+      ? prisma.projectTask.findMany({ where: { id: { in: logTaskIds } }, select: { id: true, projectId: true } })
+      : Promise.resolve([]),
+    logWorkItemIds.length
+      ? prisma.workItemCatalog.findMany({ where: { id: { in: logWorkItemIds } }, select: { id: true } })
+      : Promise.resolve([]),
+  ]);
+  const zoneProject = new Map(logZones.map((z) => [z.id, z.projectId]));
+  const taskProject = new Map(logTasks.map((t) => [t.id, t.projectId]));
+  const workItemIdsValid = new Set(logWorkItems.map((w) => w.id));
+  for (const log of workLogs) {
+    if (log.zoneId && zoneProject.get(log.zoneId) !== data.projectId) {
+      return { ok: false, error: "Zone tưới không thuộc dự án đã chọn" };
+    }
+    if (log.taskId && taskProject.get(log.taskId) !== data.projectId) {
+      return { ok: false, error: "Đầu việc WBS không thuộc dự án đã chọn" };
+    }
+    if (log.workItemId && !workItemIdsValid.has(log.workItemId)) {
+      return { ok: false, error: "Công tác mẫu không tồn tại trong thư viện" };
+    }
+  }
+
+  const autoApprove = user.role === "DIRECTOR";
+
   const timesheetLines = workerLines.map((line) => {
     const worker = workerById.get(line.workerId)!;
     const effectiveUnits = line.shift === "FULL_DAY" ? line.workUnits : 0.5;
@@ -449,7 +492,7 @@ export async function createDailySiteReportAction(formData: FormData) {
       }
       const reportNo = await nextDocNo(tx, "DSR");
       // Giám đốc tạo thì tự duyệt; vai trò khác tạo ở trạng thái SUBMITTED chờ duyệt
-      const autoApprove = user.role === "DIRECTOR";
+      // (chỉ ghi nhận tiến độ WBS / lương / chi phí vào P&L khi DSR được duyệt)
       const dsr = await tx.dailySiteReport.create({
         data: {
           reportNo,
@@ -483,8 +526,8 @@ export async function createDailySiteReportAction(formData: FormData) {
           },
         });
 
-        // Cập nhật tự động tiến độ đầu việc WBS nếu gắn với taskId
-        if (log.taskId) {
+        // Chỉ cộng tiến độ WBS khi DSR được duyệt ngay (Giám đốc tạo); DSR chờ duyệt sẽ cộng khi approve
+        if (autoApprove && log.taskId) {
           const task = await tx.projectTask.findUnique({ where: { id: log.taskId } });
           if (task && task.projectId === data.projectId) {
             const nextCompleted = task.completedQty + log.qtyDoneToday;
@@ -516,7 +559,7 @@ export async function createDailySiteReportAction(formData: FormData) {
           siteAllowanceAmount: line.siteAllowanceAmount,
           computedLaborCost: line.computedLaborCost,
           assignedWorkNote: line.note?.trim() || workLogs[0]?.workTitle || null,
-          approvedBy: user.name,
+          approvedBy: autoApprove ? user.name : null,
         })),
       });
 
@@ -532,8 +575,8 @@ export async function createDailySiteReportAction(formData: FormData) {
             description: data.expenseDescription || `Chi phí hiện trường từ ${reportNo}`,
             amount: data.expenseAmount,
             expenseDate: parsedDate,
-            status: "APPROVED",
-            approvedBy: user.name,
+            status: autoApprove ? "APPROVED" : "DRAFT",
+            approvedBy: autoApprove ? user.name : null,
           },
         });
       }
@@ -545,9 +588,10 @@ export async function createDailySiteReportAction(formData: FormData) {
           entityType: "DAILY_SITE_REPORT",
           entityId: dsr.id,
           projectId: data.projectId,
-          summary: `${user.name} tạo nhật ký ${reportNo}: ${workLogs.length} công tác, ${timesheetLines.length} lượt chấm công (${uniqueWorkerIds.length} thợ)`,
+          summary: `${user.name} tạo nhật ký ${reportNo}: ${workLogs.length} công tác, ${timesheetLines.length} lượt chấm công (${uniqueWorkerIds.length} thợ)${autoApprove ? "" : " — chờ duyệt"}`,
           metadata: {
             reportNo,
+            autoApproved: autoApprove,
             workLogCount: workLogs.length,
             workerCount: uniqueWorkerIds.length,
             timesheetCount: timesheetLines.length,
@@ -584,31 +628,132 @@ export async function approveDailySiteReportAction(formData: FormData) {
 
   const dsr = await prisma.dailySiteReport.findUnique({
     where: { id: dsrId },
-    include: { project: { select: { code: true, name: true } } },
+    include: { project: { select: { code: true, name: true } }, workLogs: true },
   });
   if (!dsr) return { ok: false, error: "Không tìm thấy phiếu DSR" };
   if (!(await canAccessProject(user, dsr.projectId))) {
     return { ok: false, error: "Bạn chưa được phân công vào dự án này." };
   }
+  if (dsr.status !== "SUBMITTED") {
+    return { ok: false, error: "DSR đã được duyệt hoặc không ở trạng thái chờ duyệt" };
+  }
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      const updated = await tx.dailySiteReport.updateMany({
+        where: { id: dsr.id, status: "SUBMITTED" },
+        data: {
+          status: "APPROVED",
+          approvedBy: user.name,
+          approvedAt: new Date(),
+          rejectReason: null,
+        },
+      });
+      if (updated.count !== 1) {
+        throw new Error("DSR đã được duyệt hoặc không ở trạng thái chờ duyệt");
+      }
+
+      // Chỉ khi DSR được duyệt mới cộng tiến độ WBS
+      for (const log of dsr.workLogs) {
+        if (!log.taskId) continue;
+        const task = await tx.projectTask.findUnique({ where: { id: log.taskId } });
+        if (!task || task.projectId !== dsr.projectId) continue;
+        const nextCompleted = Math.round((task.completedQty + log.qtyDoneToday) * 1000) / 1000;
+        const nextPct =
+          task.targetQty > 0
+            ? Math.min(100, Math.round((nextCompleted / task.targetQty) * 1000) / 10)
+            : task.progressPct;
+        await tx.projectTask.update({
+          where: { id: task.id },
+          data: {
+            completedQty: nextCompleted,
+            progressPct: nextPct,
+            status: nextPct >= 100 ? "DONE" : "IN_PROGRESS",
+          },
+        });
+      }
+
+      // Ghi nhận chấm công đã duyệt (trước đó approvedBy = null)
+      await tx.laborTimesheet.updateMany({
+        where: { dsrId: dsr.id, approvedBy: null },
+        data: { approvedBy: user.name },
+      });
+
+      // Duyệt chi phí hiện trường đi kèm DSR (trước đó ở trạng thái DRAFT)
+      await tx.projectExpense.updateMany({
+        where: { dsrId: dsr.id, status: "DRAFT" },
+        data: { status: "APPROVED", approvedBy: user.name },
+      });
+
+      await writeAudit(
+        {
+          actor: user,
+          action: "DAILY_SITE_REPORT_APPROVED",
+          entityType: "DAILY_SITE_REPORT",
+          entityId: dsr.id,
+          projectId: dsr.projectId,
+          summary: `${user.name} duyệt DSR ${dsr.reportNo} — dự án ${dsr.project.code} (đã cộng ${dsr.workLogs.length} công tác vào tiến độ & lương)`,
+          metadata: { reportNo: dsr.reportNo, workLogCount: dsr.workLogs.length },
+        },
+        tx
+      );
+    });
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Không duyệt được DSR" };
+  }
+
+  revalidatePath("/site-work");
+  revalidatePath("/");
+  revalidatePath("/workforce");
+  revalidatePath(`/projects/${dsr.projectId}`);
+  return { ok: true };
+}
+
+export async function rejectDailySiteReportAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "PM_SITE"]);
+  if (!user) return { ok: false, error: ACCESS_DENIED_MESSAGE };
+  const dsrId = String(formData.get("dsrId") ?? "");
+  if (!dsrId) return { ok: false, error: "Thiếu phiếu DSR" };
+  const reason = String(formData.get("reason") ?? "").trim() || "Không duyệt";
+
+  const dsr = await prisma.dailySiteReport.findUnique({
+    where: { id: dsrId },
+    include: { project: { select: { code: true } } },
+  });
+  if (!dsr) return { ok: false, error: "Không tìm thấy phiếu DSR" };
+  if (!(await canAccessProject(user, dsr.projectId))) {
+    return { ok: false, error: "Bạn chưa được phân công vào dự án này." };
+  }
+  if (dsr.status !== "SUBMITTED") {
+    return { ok: false, error: "Chỉ từ chối được DSR đang chờ duyệt (SUBMITTED)" };
+  }
 
   const updated = await prisma.dailySiteReport.updateMany({
     where: { id: dsr.id, status: "SUBMITTED" },
-    data: { status: "APPROVED", approvedBy: user.name, approvedAt: new Date() },
+    data: {
+      status: "REJECTED",
+      rejectReason: reason,
+      approvedBy: null,
+      approvedAt: null,
+    },
   });
-  if (updated.count !== 1) return { ok: false, error: "DSR đã được duyệt hoặc không ở trạng thái chờ duyệt" };
+  if (updated.count !== 1) {
+    return { ok: false, error: "DSR đã được xử lý bởi người khác" };
+  }
 
   await writeAudit({
     actor: user,
-    action: "DAILY_SITE_REPORT_APPROVED",
+    action: "DAILY_SITE_REPORT_REJECTED",
     entityType: "DAILY_SITE_REPORT",
     entityId: dsr.id,
     projectId: dsr.projectId,
-    summary: `${user.name} duyệt DSR ${dsr.reportNo} — dự án ${dsr.project.code}`,
-    metadata: { reportNo: dsr.reportNo },
+    summary: `${user.name} từ chối DSR ${dsr.reportNo} — ${dsr.project.code}${reason ? `: ${reason}` : ""}`,
+    metadata: { reportNo: dsr.reportNo, reason },
   });
 
   revalidatePath("/site-work");
   revalidatePath("/");
+  revalidatePath("/workforce");
   revalidatePath(`/projects/${dsr.projectId}`);
   return { ok: true };
 }
@@ -650,24 +795,26 @@ export async function deleteDailySiteReportAction(formData: FormData) {
 
   const laborTotal = dsr.timesheets.reduce((s, t) => s + t.computedLaborCost, 0);
   await prisma.$transaction(async (tx) => {
-    // Hoàn tác tiến độ WBS đã cộng từ các dòng công tác gắn taskId
-    for (const log of dsr.workLogs) {
-      if (!log.taskId) continue;
-      const task = await tx.projectTask.findUnique({ where: { id: log.taskId } });
-      if (!task) continue;
-      const nextCompleted = Math.max(0, Math.round((task.completedQty - log.qtyDoneToday) * 1000) / 1000);
-      const nextPct =
-        task.targetQty > 0
-          ? Math.min(100, Math.round((nextCompleted / task.targetQty) * 1000) / 10)
-          : 0;
-      await tx.projectTask.update({
-        where: { id: task.id },
-        data: {
-          completedQty: nextCompleted,
-          progressPct: nextPct,
-          status: nextCompleted <= 0.0001 ? "NOT_STARTED" : nextPct >= 100 ? "DONE" : "IN_PROGRESS",
-        },
-      });
+    // Chỉ hoàn tác tiến độ WBS khi DSR đã được duyệt (DSR chờ duyệt/từ chối chưa từng cộng tiến độ)
+    if (dsr.status === "APPROVED") {
+      for (const log of dsr.workLogs) {
+        if (!log.taskId) continue;
+        const task = await tx.projectTask.findUnique({ where: { id: log.taskId } });
+        if (!task || task.projectId !== dsr.projectId) continue;
+        const nextCompleted = Math.max(0, Math.round((task.completedQty - log.qtyDoneToday) * 1000) / 1000);
+        const nextPct =
+          task.targetQty > 0
+            ? Math.min(100, Math.round((nextCompleted / task.targetQty) * 1000) / 10)
+            : 0;
+        await tx.projectTask.update({
+          where: { id: task.id },
+          data: {
+            completedQty: nextCompleted,
+            progressPct: nextPct,
+            status: nextCompleted <= 0.0001 ? "NOT_STARTED" : nextPct >= 100 ? "DONE" : "IN_PROGRESS",
+          },
+        });
+      }
     }
     await tx.projectExpense.deleteMany({ where: { dsrId: dsr.id } });
     await tx.laborTimesheet.deleteMany({ where: { dsrId: dsr.id } });
@@ -757,39 +904,35 @@ export async function createStockMovementAction(formData: FormData) {
   const baseQty = convertToBaseQty(data.inputQty, data.factorToBase);
   const prefix = { ISSUE_PROJECT: "XK", RETURN_PROJECT: "TH", GRN_PO: "NK", TRANSFER: "DC" }[data.movementType];
 
-  const linesToCreate: Array<{
+  const rawLines: Array<{
     itemId: string;
     itemName: string;
     inputQty: number;
     inputUom: string;
     baseQty: number;
-    unitCostAtPosting: number;
-    totalCost: number;
+    fallbackCost: number;
   }> = [];
 
   if (item.itemType === "KIT" && item.kitComponents.length > 0) {
     for (const comp of item.kitComponents) {
       const compQty = baseQty * comp.quantityPerKit;
-      const compCost = comp.componentItem.standardCost;
-      linesToCreate.push({
+      rawLines.push({
         itemId: comp.componentItemId,
         itemName: comp.componentItem.name,
         inputQty: compQty,
         inputUom: comp.uom,
         baseQty: compQty,
-        unitCostAtPosting: compCost,
-        totalCost: compQty * compCost,
+        fallbackCost: comp.componentItem.standardCost,
       });
     }
   } else {
-    linesToCreate.push({
+    rawLines.push({
       itemId: item.id,
       itemName: item.name,
       inputQty: data.inputQty,
       inputUom: data.inputUom,
       baseQty,
-      unitCostAtPosting: item.standardCost,
-      totalCost: baseQty * item.standardCost,
+      fallbackCost: item.standardCost,
     });
   }
 
@@ -804,6 +947,25 @@ export async function createStockMovementAction(formData: FormData) {
     await prisma.$transaction(async (tx) => {
       const docNo = await nextDocNo(tx, prefix);
       let overBoqApprovedBy: string | null = null;
+
+      // Giá vốn xuất/hoàn kho = bình quân gia quyền các phiếu nhập mua (GRN_PO), fallback giá vốn chuẩn
+      const avgCosts = await getAveragePurchaseCosts(
+        tx,
+        rawLines.map((l) => l.itemId)
+      );
+      const linesToCreate = rawLines.map((l) => {
+        const avg = avgCosts.get(l.itemId);
+        const unitCost = avg !== undefined && avg > 0 ? avg : l.fallbackCost;
+        return {
+          itemId: l.itemId,
+          itemName: l.itemName,
+          inputQty: l.inputQty,
+          inputUom: l.inputUom,
+          baseQty: l.baseQty,
+          unitCostAtPosting: unitCost,
+          totalCost: l.baseQty * unitCost,
+        };
+      });
 
       // Đối chiếu định mức BOQ hiện hành trước khi xuất công trình
       if (data.movementType === "ISSUE_PROJECT" && data.projectId) {
@@ -960,8 +1122,10 @@ const qaqcSchema = z.object({
   title: z.string().min(3, "Nhập tiêu đề biên bản"),
   testPressureBar: z.coerce.number().optional(),
   durationMinutes: z.coerce.number().optional(),
+  result: z.enum(["ĐẠT", "KHÔNG ĐẠT"]).optional(),
   measuredFlowM3h: z.coerce.number().optional(),
   controllerProgram: z.string().optional(),
+  coverageCheck: z.string().trim().optional(),
   signedByClientName: z.string().optional(),
 });
 
@@ -978,8 +1142,10 @@ export async function createQaqcFormAction(formData: FormData) {
     title: formData.get("title"),
     testPressureBar: formData.get("testPressureBar") || undefined,
     durationMinutes: formData.get("durationMinutes") || undefined,
+    result: formData.get("result") || undefined,
     measuredFlowM3h: formData.get("measuredFlowM3h") || undefined,
     controllerProgram: formData.get("controllerProgram") || undefined,
+    coverageCheck: formData.get("coverageCheck") || undefined,
     signedByClientName: formData.get("signedByClientName") || undefined,
   });
 
@@ -990,6 +1156,12 @@ export async function createQaqcFormAction(formData: FormData) {
   const data = parsed.data;
   if (!(await canAccessProject(user, data.projectId))) {
     return { ok: false, error: "Bạn chưa được phân công vào dự án này." };
+  }
+  if (data.zoneId) {
+    const zone = await prisma.irrigationZone.findUnique({ where: { id: data.zoneId } });
+    if (!zone || zone.projectId !== data.projectId) {
+      return { ok: false, error: "Zone không thuộc dự án đã chọn" };
+    }
   }
   const prefixMap: Record<string, string> = {
     SUBMITTAL: "SUB",
@@ -1004,12 +1176,12 @@ export async function createQaqcFormAction(formData: FormData) {
   if (data.formType === "PRESSURE_TEST") {
     payload.testPressureBar = data.testPressureBar ?? 7.0;
     payload.durationMinutes = data.durationMinutes ?? 60;
-    payload.result = "ĐẠT";
+    payload.result = data.result ?? "ĐẠT";
   }
   if (data.formType === "COMMISSIONING") {
     payload.measuredFlowM3h = data.measuredFlowM3h ?? 4.5;
     payload.controllerProgram = data.controllerProgram || "05:30 AM - 15 phút";
-    payload.coverageCheck = "Đạt độ phủ > 95%";
+    payload.coverageCheck = data.coverageCheck || "Đạt độ phủ > 95%";
   }
 
   await prisma.$transaction(async (tx) => {

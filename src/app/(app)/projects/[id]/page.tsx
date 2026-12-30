@@ -140,6 +140,7 @@ export default async function ProjectDetailPage({
         canEditMilestones={role === "DIRECTOR" || role === "SALES" || role === "ACCOUNTING"}
         canEditField={role === "DIRECTOR" || role === "PM_SITE"}
         canApproveVo={role === "DIRECTOR"}
+        canApproveBoq={role === "DIRECTOR"}
         canDeleteContract={role === "DIRECTOR"}
       />
     </div>

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { collectMilestonePaymentAction } from "@/app/project-actions";
 import {
+  approveBoqVersionAction,
   approveVariationOrderAction,
   createSurveyAction,
   deleteBoqLineAction,
@@ -10,10 +11,13 @@ import {
   deleteMilestoneAction,
   deleteProjectTaskAction,
   deleteSubcontractOrderAction,
+  deleteSubcontractProgressAction,
   deleteSurveyAction,
   deleteVariationOrderAction,
   deleteZoneAction,
+  rejectBoqVersionAction,
   rejectVariationOrderAction,
+  submitBoqVersionAction,
   updateBoqLineAction,
   updateContractAction,
   updateMilestoneAction,
@@ -22,6 +26,7 @@ import {
   updateSurveyAction,
   updateVariationOrderAction,
   updateZoneAction,
+  voidMilestoneCollectionAction,
 } from "@/app/project-crud-actions";
 import { BoqImportForm } from "@/components/boq-import-form";
 import { ActionButton, EditModalButton } from "@/components/edit-modal";
@@ -71,9 +76,12 @@ interface ProjectTabsProps {
     scheduleNote: string | null;
   }>;
   boq: {
+    id: string;
     versionNo: number;
     title: string;
     status: string;
+    approvedBy: string | null;
+    approvedAt: string | Date | null;
     totalCost: number;
     totalSellBeforeTax: number;
     vatAmount: number;
@@ -204,6 +212,7 @@ interface ProjectTabsProps {
   canEditMilestones: boolean;
   canEditField: boolean;
   canApproveVo: boolean;
+  canApproveBoq: boolean;
   canDeleteContract: boolean;
 }
 
@@ -300,6 +309,8 @@ function surveyFields(s: {
 
 export function ProjectTabs(props: ProjectTabsProps) {
   const [tab, setTab] = useState<"zones" | "boq" | "execution" | "finance">("execution");
+  const boqLocked = props.boq?.status === "APPROVED" || props.boq?.status === "SUBMITTED";
+  const canEditBoqLines = props.canEditPlan && !boqLocked;
 
   const tabs = [
     { id: "zones", label: `1. Khảo sát & Zone (${props.zones.length})` },
@@ -496,35 +507,88 @@ export function ProjectTabs(props: ProjectTabsProps) {
           <div className="rounded-xl border border-slate-200 bg-white p-5">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="text-base font-semibold text-slate-900">
-                  {props.boq
-                    ? `BOQ v${props.boq.versionNo}: ${props.boq.title}`
-                    : "Khởi tạo Dự toán BOQ cho Dự án"}
-                </h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-base font-semibold text-slate-900">
+                    {props.boq
+                      ? `BOQ v${props.boq.versionNo}: ${props.boq.title}`
+                      : "Khởi tạo Dự toán BOQ cho Dự án"}
+                  </h3>
+                  {props.boq && <StatusBadge value={props.boq.status} />}
+                </div>
                 {props.boq && (
                   <p className="mt-0.5 text-xs text-slate-500">
                     Giá vốn dự toán: {formatVnd(props.boq.totalCost)} • Chào bán trước VAT:{" "}
                     {formatVnd(props.boq.totalSellBeforeTax)} • Biên lợi nhuận:{" "}
                     <strong className="text-emerald-700">{props.boq.marginPercent}%</strong>
+                    {props.boq.status === "APPROVED" && props.boq.approvedBy && (
+                      <> • Duyệt bởi {props.boq.approvedBy}{props.boq.approvedAt ? ` (${formatDateVi(props.boq.approvedAt)})` : ""}</>
+                    )}
                   </p>
                 )}
               </div>
-              {props.boq && (
-                <div className="text-right">
-                  <span className="text-xs text-slate-500">Tổng sau VAT (8%)</span>
-                  <p className="text-lg font-bold text-slate-900">
-                    {formatVnd(props.boq.totalSellAfterTax)}
-                  </p>
-                </div>
-              )}
+              <div className="flex flex-col items-end gap-2 text-right">
+                {props.boq && (
+                  <>
+                    <div>
+                      <span className="text-xs text-slate-500">Tổng sau VAT (8%)</span>
+                      <p className="text-lg font-bold text-slate-900">
+                        {formatVnd(props.boq.totalSellAfterTax)}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap justify-end gap-2">
+                      {props.boq.status !== "APPROVED" && props.boq.status !== "SUBMITTED" && props.canEditPlan && (
+                        <ActionButton
+                          action={submitBoqVersionAction}
+                          fields={{ id: props.boq.id }}
+                          label="Trình duyệt BOQ"
+                          className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                        />
+                      )}
+                      {props.boq.status === "SUBMITTED" && props.canApproveBoq && (
+                        <>
+                          <ActionButton
+                            action={approveBoqVersionAction}
+                            fields={{ id: props.boq.id }}
+                            label="Duyệt & khóa BOQ"
+                            className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                          />
+                          <ActionButton
+                            action={rejectBoqVersionAction}
+                            fields={{ id: props.boq.id }}
+                            label="Từ chối BOQ"
+                            confirmText={`Từ chối BOQ v${props.boq.versionNo}?`}
+                            className="rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                          />
+                        </>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
 
-            <BoqImportForm projectId={props.projectId} />
-            <AddBoqLineForm
-              projectId={props.projectId}
-              zones={props.zones}
-              catalogItems={props.catalogItems}
-            />
+            {boqLocked ? (
+              <p
+                className={`mb-3 rounded-lg border px-3 py-2 text-xs ${
+                  props.boq?.status === "APPROVED"
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                    : "border-amber-200 bg-amber-50 text-amber-800"
+                }`}
+              >
+                {props.boq?.status === "APPROVED"
+                  ? `BOQ v${props.boq.versionNo} đã được duyệt và khóa — không sửa trực tiếp dòng BOQ. Cần điều chỉnh khối lượng/giá thì import BOQ phiên bản mới rồi trình duyệt lại.`
+                  : `BOQ v${props.boq?.versionNo} đang chờ Giám đốc duyệt — tạm khóa chỉnh sửa để tránh thay đổi sau khi trình.`}
+              </p>
+            ) : (
+              <>
+                <BoqImportForm projectId={props.projectId} />
+                <AddBoqLineForm
+                  projectId={props.projectId}
+                  zones={props.zones}
+                  catalogItems={props.catalogItems}
+                />
+              </>
+            )}
 
             {props.boq && (
               <div className="mt-4 overflow-x-auto">
@@ -538,7 +602,7 @@ export function ProjectTabs(props: ProjectTabsProps) {
                       <th className="px-4 py-3 text-right">SL Tính giá</th>
                       <th className="px-4 py-3 text-right">Đơn giá bán</th>
                       <th className="px-4 py-3 text-right">Thành tiền</th>
-                      {props.canEditPlan && <th className="px-4 py-3 text-right">Thao tác</th>}
+                      {canEditBoqLines && <th className="px-4 py-3 text-right">Thao tác</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -553,7 +617,7 @@ export function ProjectTabs(props: ProjectTabsProps) {
                           sectionTitle={sec.title}
                           lines={secLines}
                           zones={props.zones}
-                          canEdit={props.canEditPlan}
+                          canEdit={canEditBoqLines}
                         />
                       );
                     })}
@@ -727,6 +791,15 @@ export function ProjectTabs(props: ProjectTabsProps) {
                                   Thu tiền
                                 </button>
                               </form>
+                            )}
+                            {m.status === "PAID" && props.canApproveVo && (
+                              <ActionButton
+                                action={voidMilestoneCollectionAction}
+                                fields={{ milestoneId: m.id }}
+                                label="Huỷ thu"
+                                confirmText={`Huỷ giao dịch thu tiền mốc "${m.milestoneName}" (${formatVnd(m.amount)})? Hệ thống sẽ xoá phiếu thu & IPC liên quan và đưa mốc về Chờ thực hiện.`}
+                                className="rounded border border-rose-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                              />
                             )}
                           </div>
                         </div>
@@ -988,6 +1061,26 @@ export function ProjectTabs(props: ProjectTabsProps) {
                           Đã nghiệm thu: <strong>{formatVnd(paidSum)}</strong> (
                           {ord.progressRecords.length} đợt)
                         </p>
+                        {ord.progressRecords.length > 0 && (
+                          <ul className="mt-1.5 space-y-1 border-t border-slate-200 pt-1.5">
+                            {ord.progressRecords.map((pr) => (
+                              <li key={pr.id} className="flex flex-wrap items-center justify-between gap-2 rounded bg-white px-2 py-1 text-[11px]">
+                                <span>
+                                  Đợt {pr.periodNo}: {pr.workDonePct}% · nghiệm thu {formatVnd(pr.certifiedAmount)} · trả {formatVnd(pr.netPayableAmount)}
+                                </span>
+                                {props.canCollectPayment && (
+                                  <ActionButton
+                                    action={deleteSubcontractProgressAction}
+                                    fields={{ progressId: pr.id }}
+                                    label="Huỷ đợt"
+                                    confirmText={`Huỷ đợt nghiệm thu ${pr.periodNo} của giao khoán ${ord.orderNo}? Phiếu chi thanh toán liên quan cũng bị xoá.`}
+                                    className="rounded border border-rose-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                                  />
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
                       </div>
                     );
                   })}

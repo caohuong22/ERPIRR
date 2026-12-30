@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { WarrantyWorkspace, type TicketRow, type WarrantyRow } from "@/components/warranty-workspace";
 import { getSession } from "@/lib/auth";
+import { getAccessibleProjectIds } from "@/lib/project-access";
 import { getWarrantyWorkspace } from "@/lib/queries/erp-queries";
 
 export const dynamic = "force-dynamic";
@@ -8,7 +9,8 @@ export const dynamic = "force-dynamic";
 export default async function WarrantyPage() {
   const session = await getSession();
   if (!session) redirect("/login");
-  const { projects, contracts, warranties, tickets } = await getWarrantyWorkspace();
+  const accessibleProjectIds = await getAccessibleProjectIds(session.user);
+  const { projects, contracts, warranties, tickets } = await getWarrantyWorkspace(accessibleProjectIds);
   const canManage = ["DIRECTOR", "PM_SITE", "OM_TECH", "DESIGN"].includes(session.user.role);
   const canManageWarranty = ["DIRECTOR", "PM_SITE"].includes(session.user.role);
   const canDeleteTicket = session.user.role === "DIRECTOR";

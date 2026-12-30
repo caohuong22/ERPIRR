@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { getSession } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { buildWorkbookBuffer, xlsxResponseHeaders } from "@/lib/excel";
+import { getAccessibleProjectIds } from "@/lib/project-access";
 
 const SHIFT_LABELS: Record<string, string> = {
   FULL_DAY: "Cả ngày",
@@ -48,11 +49,25 @@ export async function GET(request: NextRequest) {
   const start = new Date(Date.UTC(year, month - 1, 1));
   const end = new Date(Date.UTC(year, month, 1));
 
+  // Phân quyền theo công trình: vai trò hiện trường chỉ xuất được dữ liệu dự án được phân công
+  const accessibleProjectIds = await getAccessibleProjectIds(session.user);
+  if (projectId && accessibleProjectIds !== null && !accessibleProjectIds.includes(projectId)) {
+    return new Response("Forbidden", { status: 403 });
+  }
+  const projectFilter =
+    accessibleProjectIds === null
+      ? projectId
+        ? { projectId }
+        : {}
+      : { projectId: projectId ? projectId : { in: accessibleProjectIds } };
+
   const [timesheets, project] = await Promise.all([
     prisma.laborTimesheet.findMany({
       where: {
         workDate: { gte: start, lt: end },
-        ...(projectId ? { projectId } : {}),
+        ...projectFilter,
+        // Chỉ xuất các lượt chấm công thuộc DSR đã duyệt
+        OR: [{ dsrId: null }, { dsr: { status: "APPROVED" } }],
       },
       include: {
         worker: true,

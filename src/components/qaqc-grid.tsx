@@ -40,8 +40,10 @@ export interface QaqcGridRow {
   projectId: string;
   testPressureBar: number | null;
   durationMinutes: number | null;
+  testResult: string | null;
   measuredFlowM3h: number | null;
   controllerProgram: string | null;
+  coverageCheck: string | null;
   zones: Array<{ id: string; zoneCode: string; zoneName: string }>;
 }
 
@@ -75,13 +77,25 @@ function editFields(r: QaqcGridRow): ModalField[] {
   if (r.formType === "PRESSURE_TEST") {
     fields.push(
       { name: "testPressureBar", label: "Áp suất thử (bar)", type: "number", min: 0, defaultValue: r.testPressureBar ?? 7 },
-      { name: "durationMinutes", label: "Thời gian giữ áp (phút)", type: "number", min: 0, defaultValue: r.durationMinutes ?? 60 }
+      { name: "durationMinutes", label: "Thời gian giữ áp (phút)", type: "number", min: 0, defaultValue: r.durationMinutes ?? 60 },
+      {
+        name: "result",
+        label: "Kết quả thử áp *",
+        type: "select",
+        options: [
+          { value: "ĐẠT", label: "ĐẠT" },
+          { value: "KHÔNG ĐẠT", label: "KHÔNG ĐẠT" },
+        ],
+        defaultValue: r.testResult ?? "ĐẠT",
+        required: true,
+      }
     );
   }
   if (r.formType === "COMMISSIONING") {
     fields.push(
       { name: "measuredFlowM3h", label: "Lưu lượng đo (m³/h)", type: "number", min: 0, defaultValue: r.measuredFlowM3h ?? 4.5 },
-      { name: "controllerProgram", label: "Chương trình bộ điều khiển", defaultValue: r.controllerProgram ?? "" }
+      { name: "controllerProgram", label: "Chương trình bộ điều khiển", defaultValue: r.controllerProgram ?? "" },
+      { name: "coverageCheck", label: "Kết quả kiểm tra độ phủ", defaultValue: r.coverageCheck ?? "Đạt độ phủ > 95%" }
     );
   }
   fields.push({

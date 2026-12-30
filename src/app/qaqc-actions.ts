@@ -20,8 +20,10 @@ const qaqcUpdateSchema = z.object({
   zoneId: z.string().optional(),
   testPressureBar: z.coerce.number().min(0).max(100).optional(),
   durationMinutes: z.coerce.number().min(0).optional(),
+  result: z.enum(["ĐẠT", "KHÔNG ĐẠT"]).optional(),
   measuredFlowM3h: z.coerce.number().min(0).optional(),
   controllerProgram: z.string().trim().optional(),
+  coverageCheck: z.string().trim().optional(),
   signedByClientName: z.string().trim().optional(),
 });
 
@@ -35,8 +37,10 @@ export async function updateQaqcFormAction(formData: FormData) {
     zoneId: formData.get("zoneId") || undefined,
     testPressureBar: formData.get("testPressureBar") || undefined,
     durationMinutes: formData.get("durationMinutes") || undefined,
+    result: formData.get("result") || undefined,
     measuredFlowM3h: formData.get("measuredFlowM3h") || undefined,
     controllerProgram: formData.get("controllerProgram") || undefined,
+    coverageCheck: formData.get("coverageCheck") || undefined,
     signedByClientName: formData.get("signedByClientName") || undefined,
   });
   if (!parsed.success) {
@@ -60,13 +64,13 @@ export async function updateQaqcFormAction(formData: FormData) {
     formPayloadJson = JSON.stringify({
       testPressureBar: d.testPressureBar ?? 7.0,
       durationMinutes: d.durationMinutes ?? 60,
-      result: "ĐẠT",
+      result: d.result ?? "ĐẠT",
     });
   } else if (existing.formType === "COMMISSIONING") {
     formPayloadJson = JSON.stringify({
       measuredFlowM3h: d.measuredFlowM3h ?? 4.5,
       controllerProgram: d.controllerProgram || "05:30 AM - 15 phút",
-      coverageCheck: "Đạt độ phủ > 95%",
+      coverageCheck: d.coverageCheck || "Đạt độ phủ > 95%",
     });
   }
 

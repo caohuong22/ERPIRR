@@ -162,6 +162,19 @@ export function QaqcFormCreator({ projects, zones }: QaqcCreatorProps) {
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Kết quả thử áp *
+              </label>
+              <select
+                name="result"
+                defaultValue="ĐẠT"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              >
+                <option value="ĐẠT">ĐẠT</option>
+                <option value="KHÔNG ĐẠT">KHÔNG ĐẠT</option>
+              </select>
+            </div>
           </>
         )}
 
@@ -186,6 +199,16 @@ export function QaqcFormCreator({ projects, zones }: QaqcCreatorProps) {
               <input
                 name="controllerProgram"
                 defaultValue="05:30 sáng & 17:30 chiều — 12 phút"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Kết quả kiểm tra độ phủ
+              </label>
+              <input
+                name="coverageCheck"
+                defaultValue="Đạt độ phủ > 95%"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>

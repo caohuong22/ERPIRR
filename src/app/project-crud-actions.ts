@@ -284,11 +284,16 @@ export async function updateBoqLineAction(formData: FormData) {
   const d = parsed.data;
   const line = await prisma.boqLine.findUnique({
     where: { id: d.id },
-    include: { boqVersion: { select: { projectId: true, id: true } } },
+    include: { boqVersion: { select: { projectId: true, id: true, status: true, versionNo: true } } },
   });
   if (!line) return err("Không tìm thấy dòng BOQ");
   const projectId = line.boqVersion.projectId;
   if (!(await canAccessProject(user, projectId))) return err("Bạn chưa được phân công vào dự án này.");
+  if (line.boqVersion.status === "APPROVED" || line.boqVersion.status === "SUBMITTED") {
+    return err(
+      `BOQ v${line.boqVersion.versionNo} đang ${line.boqVersion.status === "APPROVED" ? "được duyệt và khóa" : "chờ duyệt"} — không sửa trực tiếp; hãy import BOQ phiên bản mới để điều chỉnh.`
+    );
+  }
   if (d.zoneId) {
     const zone = await prisma.irrigationZone.findUnique({ where: { id: d.zoneId } });
     if (!zone || zone.projectId !== projectId) return err("Zone không thuộc dự án này");
@@ -338,11 +343,16 @@ export async function deleteBoqLineAction(formData: FormData) {
   if (!id) return err("Thiếu dòng BOQ cần xoá");
   const line = await prisma.boqLine.findUnique({
     where: { id },
-    include: { boqVersion: { select: { projectId: true } } },
+    include: { boqVersion: { select: { projectId: true, status: true, versionNo: true } } },
   });
   if (!line) return err("Không tìm thấy dòng BOQ");
   const projectId = line.boqVersion.projectId;
   if (!(await canAccessProject(user, projectId))) return err("Bạn chưa được phân công vào dự án này.");
+  if (line.boqVersion.status === "APPROVED" || line.boqVersion.status === "SUBMITTED") {
+    return err(
+      `BOQ v${line.boqVersion.versionNo} đang ${line.boqVersion.status === "APPROVED" ? "được duyệt và khóa" : "chờ duyệt"} — không thể xoá dòng.`
+    );
+  }
 
   const voLinks = await prisma.variationOrderLine.count({ where: { targetBoqLineId: id } });
   if (voLinks > 0) return err("Dòng BOQ đang được tham chiếu bởi phát sinh VO nên không thể xoá.");
@@ -361,6 +371,108 @@ export async function deleteBoqLineAction(formData: FormData) {
     metadata: { boqVersionId: line.boqVersionId, qty: line.qty, lineTotal: line.lineTotal },
   });
   revalidateProjectPaths(projectId);
+  return done;
+}
+
+// ==========================================
+// PHIÊN BẢN BOQ — TRÌNH DUYỆT / DUYỆT / TỪ CHỐI / KHÓA
+// ==========================================
+export async function submitBoqVersionAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "DESIGN", "PM_SITE"]);
+  if (!user) return err(ACCESS_DENIED_MESSAGE);
+  const id = String(formData.get("id") ?? "").trim();
+  if (!id) return err("Thiếu phiên bản BOQ");
+  const version = await prisma.boqVersion.findUnique({ where: { id } });
+  if (!version) return err("Không tìm thấy phiên bản BOQ");
+  if (!(await canAccessProject(user, version.projectId))) return err("Bạn chưa được phân công vào dự án này.");
+  if (version.status === "APPROVED") return err("Phiên bản BOQ này đã được duyệt.");
+  if (version.status === "SUBMITTED") return err("Phiên bản BOQ này đang chờ duyệt.");
+
+  await prisma.boqVersion.update({
+    where: { id: version.id },
+    data: { status: "SUBMITTED", approvedBy: null, approvedAt: null },
+  });
+  await writeAudit({
+    actor: user,
+    action: "BOQ_SUBMITTED",
+    entityType: "BOQ_VERSION",
+    entityId: version.id,
+    projectId: version.projectId,
+    summary: `${user.name} trình duyệt BOQ v${version.versionNo} — ${version.title} (tổng bán ${Math.round(version.totalSellAfterTax).toLocaleString("vi-VN")} đ)`,
+    metadata: { versionNo: version.versionNo, totalSellAfterTax: version.totalSellAfterTax, totalCost: version.totalCost },
+  });
+  revalidateProjectPaths(version.projectId);
+  return done;
+}
+
+export async function approveBoqVersionAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR"]);
+  if (!user) return err(ACCESS_DENIED_MESSAGE);
+  const id = String(formData.get("id") ?? "").trim();
+  if (!id) return err("Thiếu phiên bản BOQ");
+  const version = await prisma.boqVersion.findUnique({ where: { id } });
+  if (!version) return err("Không tìm thấy phiên bản BOQ");
+  if (version.status !== "SUBMITTED") {
+    return err("Chỉ duyệt được phiên bản BOQ đang ở trạng thái chờ duyệt (SUBMITTED).");
+  }
+  try {
+    await prisma.$transaction(async (tx) => {
+      const claimed = await tx.boqVersion.updateMany({
+        where: { id: version.id, status: "SUBMITTED" },
+        data: { status: "APPROVED", approvedBy: user.name, approvedAt: new Date() },
+      });
+      if (claimed.count !== 1) throw new Error("Phiên bản BOQ đã được xử lý");
+      await tx.boqVersion.updateMany({
+        where: { projectId: version.projectId, id: { not: version.id }, status: "APPROVED" },
+        data: { status: "SUPERSEDED" },
+      });
+      // Hợp đồng của dự án chuyển sang tham chiếu phiên bản BOQ được duyệt mới nhất
+      await tx.contract.updateMany({
+        where: { projectId: version.projectId },
+        data: { approvedBoqVersionId: version.id },
+      });
+      await writeAudit(
+        {
+          actor: user,
+          action: "BOQ_APPROVED",
+          entityType: "BOQ_VERSION",
+          entityId: version.id,
+          projectId: version.projectId,
+          summary: `${user.name} duyệt & khóa BOQ v${version.versionNo} — ${version.title} (tổng bán ${Math.round(version.totalSellAfterTax).toLocaleString("vi-VN")} đ)`,
+          metadata: { versionNo: version.versionNo, totalSellAfterTax: version.totalSellAfterTax, totalCost: version.totalCost },
+        },
+        tx
+      );
+    });
+  } catch (error) {
+    return err(error instanceof Error ? error.message : "Không duyệt được BOQ");
+  }
+  revalidateProjectPaths(version.projectId);
+  return done;
+}
+
+export async function rejectBoqVersionAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR"]);
+  if (!user) return err(ACCESS_DENIED_MESSAGE);
+  const id = String(formData.get("id") ?? "").trim();
+  if (!id) return err("Thiếu phiên bản BOQ");
+  const version = await prisma.boqVersion.findUnique({ where: { id } });
+  if (!version) return err("Không tìm thấy phiên bản BOQ");
+  if (version.status !== "SUBMITTED") return err("Chỉ từ chối được BOQ đang chờ duyệt.");
+  await prisma.boqVersion.update({
+    where: { id: version.id },
+    data: { status: "REJECTED", approvedBy: null, approvedAt: null },
+  });
+  await writeAudit({
+    actor: user,
+    action: "BOQ_REJECTED",
+    entityType: "BOQ_VERSION",
+    entityId: version.id,
+    projectId: version.projectId,
+    summary: `${user.name} từ chối BOQ v${version.versionNo} — ${version.title}`,
+    metadata: { versionNo: version.versionNo },
+  });
+  revalidateProjectPaths(version.projectId);
   return done;
 }
 
@@ -387,21 +499,52 @@ export async function updateContractAction(formData: FormData) {
   const d = parsed.data;
   const contract = await prisma.contract.findUnique({
     where: { id: d.id },
-    include: { variationOrders: { where: { status: "APPROVED" } } },
+    include: {
+      variationOrders: { where: { status: "APPROVED" } },
+      milestones: true,
+    },
   });
   if (!contract) return err("Không tìm thấy hợp đồng");
   if (!(await canAccessProject(user, contract.projectId))) return err("Bạn chưa được phân công vào dự án này.");
 
   const approvedVoDelta = contract.variationOrders.reduce((s, v) => s + v.sellDelta, 0);
   const newCurrent = d.originalValue + approvedVoDelta;
-  await prisma.contract.update({
-    where: { id: contract.id },
-    data: {
-      originalValue: d.originalValue,
-      currentValue: newCurrent,
-      retentionPct: d.retentionPct / 100,
-      warrantyMonths: d.warrantyMonths,
-    },
+  const oldOriginal = contract.originalValue;
+  const ratio = oldOriginal > 0 ? d.originalValue / oldOriginal : 1;
+
+  await prisma.$transaction(async (tx) => {
+    await tx.contract.update({
+      where: { id: contract.id },
+      data: {
+        originalValue: d.originalValue,
+        currentValue: newCurrent,
+        retentionPct: d.retentionPct / 100,
+        warrantyMonths: d.warrantyMonths,
+      },
+    });
+    // Cập nhật lại số tiền các mốc chưa thu theo tỷ lệ % × giá trị HĐ mới
+    for (const m of contract.milestones) {
+      if (m.status === "PAID" || m.status === "INVOICED") continue;
+      const nextAmount = Math.round((newCurrent * m.percentage) / 100);
+      if (Math.abs(nextAmount - m.amount) > 0.5) {
+        await tx.paymentMilestone.update({
+          where: { id: m.id },
+          data: { amount: nextAmount },
+        });
+      }
+    }
+    // Điều chỉnh trần ngân sách theo tỷ lệ giá trị HĐ (giữ nguyên phần điều chỉnh VO)
+    if (Math.abs(ratio - 1) > 0.0001) {
+      const budgets = await tx.projectBudget.findMany({ where: { projectId: contract.projectId } });
+      for (const b of budgets) {
+        const nextBaseline = Math.round(b.baselineAmount * ratio);
+        const nextCap = Math.max(0, Math.round(nextBaseline + b.voAdjustedAmount));
+        await tx.projectBudget.update({
+          where: { id: b.id },
+          data: { baselineAmount: nextBaseline, currentCapAmount: nextCap },
+        });
+      }
+    }
   });
   await writeAudit({
     actor: user,
@@ -470,12 +613,30 @@ export async function updateMilestoneAction(formData: FormData) {
   const d = parsed.data;
   const milestone = await prisma.paymentMilestone.findUnique({
     where: { id: d.id },
-    include: { contract: { select: { projectId: true } }, invoicesIpc: true },
+    include: {
+      contract: {
+        select: {
+          projectId: true,
+          currentValue: true,
+          milestones: { select: { id: true, amount: true } },
+        },
+      },
+      invoicesIpc: true,
+    },
   });
   if (!milestone) return err("Không tìm thấy mốc thanh toán");
   if (!(await canAccessProject(user, milestone.contract.projectId))) return err("Bạn chưa được phân công vào dự án này.");
   if (milestone.status === "PAID" || milestone.status === "INVOICED" || milestone.invoicesIpc.length > 0) {
     return err("Mốc đã xuất IPC / thu tiền không thể sửa.");
+  }
+  const otherMilestonesTotal = milestone.contract.milestones
+    .filter((m) => m.id !== milestone.id)
+    .reduce((s, m) => s + m.amount, 0);
+  if (otherMilestonesTotal + d.amount > milestone.contract.currentValue + 1) {
+    const remaining = Math.max(0, milestone.contract.currentValue - otherMilestonesTotal);
+    return err(
+      `Tổng giá trị các mốc vượt giá trị hợp đồng hiện hành (${Math.round(milestone.contract.currentValue).toLocaleString("vi-VN")} đ) — mốc này tối đa ${Math.round(remaining).toLocaleString("vi-VN")} đ`
+    );
   }
   let dueDate: Date | null = milestone.dueDate;
   if (d.dueDate) {
@@ -828,6 +989,114 @@ export async function deleteSubcontractOrderAction(formData: FormData) {
     metadata: { orderNo: order.orderNo, contractAmount: order.contractAmount },
   });
   revalidateProjectPaths(order.projectId);
+  revalidatePath("/workforce");
+  return done;
+}
+
+// ==========================================
+// HUỶ GIAO DỊCH TÀI CHÍNH (đảo bút toán)
+// ==========================================
+export async function voidMilestoneCollectionAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR"]);
+  if (!user) return err(ACCESS_DENIED_MESSAGE);
+  const id = String(formData.get("milestoneId") ?? "").trim();
+  if (!id) return err("Thiếu mốc thanh toán");
+  const milestone = await prisma.paymentMilestone.findUnique({
+    where: { id },
+    include: {
+      invoicesIpc: true,
+      contract: { select: { projectId: true, contractNo: true } },
+    },
+  });
+  if (!milestone) return err("Không tìm thấy mốc thanh toán");
+  if (!(await canAccessProject(user, milestone.contract.projectId))) {
+    return err("Bạn chưa được phân công vào dự án này.");
+  }
+  if (milestone.status !== "PAID" || milestone.invoicesIpc.length === 0) {
+    return err("Mốc chưa thu tiền hoặc không có phiếu IPC để huỷ.");
+  }
+  const ipcNos = milestone.invoicesIpc.map((i) => i.ipcNo);
+  try {
+    await prisma.$transaction(async (tx) => {
+      const claimed = await tx.paymentMilestone.updateMany({
+        where: { id: milestone.id, status: "PAID" },
+        data: { status: "PENDING" },
+      });
+      if (claimed.count !== 1) throw new Error("Mốc vừa được xử lý bởi giao dịch khác");
+      for (const ipc of milestone.invoicesIpc) {
+        await tx.payment.deleteMany({
+          where: {
+            projectId: milestone.contract.projectId,
+            referenceDocNo: ipc.ipcNo,
+            direction: "INBOUND_AR",
+          },
+        });
+        await tx.invoiceIpc.delete({ where: { id: ipc.id } });
+      }
+      await writeAudit(
+        {
+          actor: user,
+          action: "MILESTONE_COLLECTION_VOIDED",
+          entityType: "PAYMENT_MILESTONE",
+          entityId: milestone.id,
+          projectId: milestone.contract.projectId,
+          summary: `${user.name} huỷ thu tiền mốc "${milestone.milestoneName}" (HĐ ${milestone.contract.contractNo}) — hoàn về PENDING, xoá IPC ${ipcNos.join(", ")} và phiếu thu tương ứng`,
+          metadata: {
+            milestoneId: milestone.id,
+            milestoneName: milestone.milestoneName,
+            amount: milestone.amount,
+            invoices: ipcNos,
+          },
+        },
+        tx
+      );
+    });
+  } catch (error) {
+    return err(error instanceof Error ? error.message : "Không huỷ được giao dịch thu tiền");
+  }
+  revalidateProjectPaths(milestone.contract.projectId);
+  return done;
+}
+
+export async function deleteSubcontractProgressAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "ACCOUNTING"]);
+  if (!user) return err(ACCESS_DENIED_MESSAGE);
+  const progressId = String(formData.get("progressId") ?? "").trim();
+  if (!progressId) return err("Thiếu đợt nghiệm thu cần xoá");
+  const progress = await prisma.subcontractProgress.findUnique({
+    where: { id: progressId },
+    include: { subcontractOrder: { select: { projectId: true, orderNo: true } } },
+  });
+  if (!progress) return err("Không tìm thấy đợt nghiệm thu");
+  if (!(await canAccessProject(user, progress.subcontractOrder.projectId))) {
+    return err("Bạn chưa được phân công vào dự án này.");
+  }
+  const { paymentId } = progress;
+  await prisma.$transaction(async (tx) => {
+    await tx.subcontractProgress.delete({ where: { id: progress.id } });
+    if (paymentId) {
+      await tx.payment.deleteMany({ where: { id: paymentId, projectId: progress.subcontractOrder.projectId } });
+    }
+    await writeAudit(
+      {
+        actor: user,
+        action: "SUBCONTRACT_PROGRESS_DELETED",
+        entityType: "SUBCONTRACT_PROGRESS",
+        entityId: progress.id,
+        projectId: progress.subcontractOrder.projectId,
+        summary: `${user.name} huỷ đợt nghiệm thu ${progress.periodNo} của giao khoán ${progress.subcontractOrder.orderNo} (${Math.round(progress.certifiedAmount).toLocaleString("vi-VN")} đ, đã trả ${Math.round(progress.netPayableAmount).toLocaleString("vi-VN")} đ)`,
+        metadata: {
+          orderNo: progress.subcontractOrder.orderNo,
+          periodNo: progress.periodNo,
+          certifiedAmount: progress.certifiedAmount,
+          netPayableAmount: progress.netPayableAmount,
+          paymentId: paymentId ?? null,
+        },
+      },
+      tx
+    );
+  });
+  revalidateProjectPaths(progress.subcontractOrder.projectId);
   revalidatePath("/workforce");
   return done;
 }

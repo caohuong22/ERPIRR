@@ -102,7 +102,7 @@ beforeEach(() => {
 describe("warehouse-actions", () => {
   it("updateCatalogItemAction cập nhật vật tư & quy đổi đóng gói", async () => {
     (prismaMock as unknown as { item: { findUnique: ReturnType<typeof vi.fn> } }).item = {
-      findUnique: vi.fn().mockResolvedValue({ id: "it1", sku: "PIPE-25", name: "Ống cũ", standardCost: 1000, listPrice: 2000 }),
+      findUnique: vi.fn().mockResolvedValue({ id: "it1", sku: "PIPE-25", name: "Ống cũ", baseUom: "m", standardCost: 1000, listPrice: 2000 }),
     };
     txMock.itemUomConversion.findFirst.mockResolvedValue(null);
     txMock.item.update.mockResolvedValue({});
@@ -381,7 +381,7 @@ describe("project-crud-actions", () => {
     (prismaMock as unknown as Record<string, unknown>).payrollLock = {
       findUnique: vi.fn().mockResolvedValue(null),
     };
-    txMock.projectTask.findUnique.mockResolvedValue({ id: "t1", targetQty: 10, completedQty: 8 });
+    txMock.projectTask.findUnique.mockResolvedValue({ id: "t1", projectId: "p1", targetQty: 10, completedQty: 8 });
 
     const res = await deleteDailySiteReportAction(fd({ dsrId: "dsr1" }));
 
