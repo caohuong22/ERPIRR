@@ -47,6 +47,26 @@ export default async function DsrPrintPage({ params }: { params: Promise<{ id: s
   if (!dsr) notFound();
   if (!(await canAccessProject(session.user, dsr.projectId))) notFound();
 
+  const parseList = (raw?: string | null): string[] => {
+    if (!raw) return [];
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter((p): p is string => typeof p === "string") : [];
+    } catch {
+      return [];
+    }
+  };
+  const photosBefore = parseList(dsr.photosBeforeJson);
+  const photosAfter = parseList(dsr.photosAfterJson);
+  let equipmentUsage: Array<{ name: string; hours?: number; qty?: number; note?: string }> = [];
+  if (dsr.equipmentUsageJson) {
+    try {
+      const parsed: unknown = JSON.parse(dsr.equipmentUsageJson);
+      if (Array.isArray(parsed)) equipmentUsage = parsed as typeof equipmentUsage;
+    } catch {
+      equipmentUsage = [];
+    }
+  }
   const laborTotal = dsr.timesheets.reduce((s, t) => s + t.computedLaborCost, 0);
   const expenseTotal = dsr.expenses.reduce((s, e) => s + e.amount, 0);
   const address = [
@@ -184,6 +204,56 @@ export default async function DsrPrintPage({ params }: { params: Promise<{ id: s
               ))}
             </tbody>
           </table>
+        </section>
+      )}
+
+      {equipmentUsage.length > 0 && (
+        <section className="mt-5">
+          <h2 className="text-sm font-bold uppercase tracking-wide">Ca máy sử dụng</h2>
+          <table className="mt-2 w-full border-collapse text-xs">
+            <thead>
+              <tr className="bg-slate-100 text-left">
+                <th className="border border-slate-300 px-2.5 py-1.5">Thiết bị</th>
+                <th className="border border-slate-300 px-2.5 py-1.5 text-right">Số giờ</th>
+                <th className="border border-slate-300 px-2.5 py-1.5 text-right">SL / Ca</th>
+                <th className="border border-slate-300 px-2.5 py-1.5">Ghi chú</th>
+              </tr>
+            </thead>
+            <tbody>
+              {equipmentUsage.map((eq, idx) => (
+                <tr key={`${eq.name}-${idx}`}>
+                  <td className="border border-slate-300 px-2.5 py-1.5">{eq.name}</td>
+                  <td className="border border-slate-300 px-2.5 py-1.5 text-right">{eq.hours ?? "—"}</td>
+                  <td className="border border-slate-300 px-2.5 py-1.5 text-right">{eq.qty ?? "—"}</td>
+                  <td className="border border-slate-300 px-2.5 py-1.5">{eq.note ?? "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
+      {(photosBefore.length > 0 || photosAfter.length > 0) && (
+        <section className="mt-5">
+          <h2 className="text-sm font-bold uppercase tracking-wide">Ảnh hiện trường trước / sau</h2>
+          <div className="mt-2 grid grid-cols-2 gap-4 text-xs">
+            <div>
+              <p className="font-semibold text-sky-700">Trước thi công</p>
+              <div className="mt-1 flex flex-wrap gap-1.5">
+                {photosBefore.map((p, i) => (
+                  <img key={p} src={`/api/files/${p}`} alt={`Trước #${i + 1}`} className="h-24 w-32 rounded border border-slate-300 object-cover" />
+                ))}
+              </div>
+            </div>
+            <div>
+              <p className="font-semibold text-emerald-700">Sau thi công</p>
+              <div className="mt-1 flex flex-wrap gap-1.5">
+                {photosAfter.map((p, i) => (
+                  <img key={p} src={`/api/files/${p}`} alt={`Sau #${i + 1}`} className="h-24 w-32 rounded border border-slate-300 object-cover" />
+                ))}
+              </div>
+            </div>
+          </div>
         </section>
       )}
 

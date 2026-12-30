@@ -91,6 +91,7 @@ export default async function CrmPage() {
     email: l.email,
     source: l.source,
     stage: l.stage,
+    lostReason: l.lostReason,
     expectedValue: l.expectedValue,
     probability: l.probability,
     ownerName: l.ownerName,

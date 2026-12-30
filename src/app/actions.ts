@@ -323,6 +323,9 @@ const createDsrSchema = z.object({
   issuesBlockers: z.string().optional(),
   idempotencyKey: z.string().max(120).optional(),
   photosJson: z.string().optional(),
+  photosBeforeJson: z.string().optional(),
+  photosAfterJson: z.string().optional(),
+  equipmentUsageJson: z.string().optional(),
 });
 
 function parseJsonArray(raw: string): unknown[] | null {
@@ -353,6 +356,9 @@ export async function createDailySiteReportAction(formData: FormData) {
     issuesBlockers: formData.get("issuesBlockers") || undefined,
     idempotencyKey: formData.get("idempotencyKey") || undefined,
     photosJson: formData.get("photosJson") || undefined,
+    photosBeforeJson: formData.get("photosBeforeJson") || undefined,
+    photosAfterJson: formData.get("photosAfterJson") || undefined,
+    equipmentUsageJson: formData.get("equipmentUsageJson") || undefined,
   });
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Dữ liệu báo cáo chưa hợp lệ" };
@@ -404,20 +410,56 @@ export async function createDailySiteReportAction(formData: FormData) {
     };
   }
 
-  // Ảnh hiện trường (key do upload Route Handler / R2 sinh ra)
-  let photosJson: string | null = null;
-  if (data.photosJson) {
-    let rawPhotos: unknown;
+  // Ảnh hiện trường: phân loại trước / sau (vẫn gộp vào photosJson để tương thích và kiểm soát truy cập file)
+  function parsePhotoPaths(raw?: string): string[] {
+    if (!raw) return [];
+    let parsedRaw: unknown;
     try {
-      rawPhotos = JSON.parse(data.photosJson);
+      parsedRaw = JSON.parse(raw);
     } catch {
-      return { ok: false, error: "Danh sách ảnh hiện trường không hợp lệ" };
+      throw new Error("Danh sách ảnh hiện trường không hợp lệ");
     }
-    if (!Array.isArray(rawPhotos) || rawPhotos.some((p) => typeof p !== "string" || !isSafeUploadPath(p))) {
-      return { ok: false, error: "Đường dẫn ảnh hiện trường không hợp lệ" };
+    if (!Array.isArray(parsedRaw) || parsedRaw.some((p) => typeof p !== "string" || !isSafeUploadPath(p))) {
+      throw new Error("Đường dẫn ảnh hiện trường không hợp lệ");
     }
-    const validPhotos = Array.from(new Set(rawPhotos as string[])).slice(0, 10);
-    photosJson = validPhotos.length > 0 ? JSON.stringify(validPhotos) : null;
+    return parsedRaw as string[];
+  }
+  let photosBeforeJson: string | null = null;
+  let photosAfterJson: string | null = null;
+  let photosJson: string | null = null;
+  try {
+    const before = Array.from(new Set(parsePhotoPaths(data.photosBeforeJson)));
+    const after = Array.from(new Set(parsePhotoPaths(data.photosAfterJson)));
+    const legacy = Array.from(new Set(parsePhotoPaths(data.photosJson)));
+    const all = Array.from(new Set([...before, ...after, ...legacy])).slice(0, 10);
+    photosBeforeJson = before.length ? JSON.stringify(before.slice(0, 10)) : null;
+    photosAfterJson = after.length ? JSON.stringify(after.slice(0, 10)) : null;
+    photosJson = all.length ? JSON.stringify(all) : null;
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Ảnh hiện trường không hợp lệ" };
+  }
+
+  // Ca máy thi công (máy đào, máy hàn nhiệt, xe cẩu...)
+  let equipmentUsageJson: string | null = null;
+  if (data.equipmentUsageJson) {
+    try {
+      const parsedEquipment: unknown = JSON.parse(data.equipmentUsageJson);
+      const equipmentSchema = z.array(
+        z.object({
+          name: z.string().trim().min(1).max(120),
+          hours: z.coerce.number().min(0).max(24).optional(),
+          qty: z.coerce.number().min(0).max(100).optional(),
+          note: z.string().trim().max(200).optional(),
+        })
+      ).max(10);
+      const validEquipment = equipmentSchema.safeParse(parsedEquipment);
+      if (!validEquipment.success) {
+        return { ok: false, error: "Thông tin ca máy không hợp lệ" };
+      }
+      equipmentUsageJson = validEquipment.data.length > 0 ? JSON.stringify(validEquipment.data) : null;
+    } catch {
+      return { ok: false, error: "Thông tin ca máy không hợp lệ" };
+    }
   }
 
   const uniqueWorkerIds = Array.from(new Set(workerLines.map((line) => line.workerId)));
@@ -505,6 +547,9 @@ export async function createDailySiteReportAction(formData: FormData) {
           totalWorkers: uniqueWorkerIds.length,
           issuesBlockers: data.issuesBlockers?.trim() || null,
           photosJson,
+          photosBeforeJson,
+          photosAfterJson,
+          equipmentUsageJson,
           status: autoApprove ? "APPROVED" : "SUBMITTED",
           approvedBy: autoApprove ? user.name : null,
           approvedAt: autoApprove ? new Date() : null,

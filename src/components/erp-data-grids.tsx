@@ -38,6 +38,7 @@ export interface CrmLeadGridRow {
   email: string | null;
   source: string;
   stage: string;
+  lostReason?: string | null;
   expectedValue: number;
   probability: number;
   ownerName: string | null;
@@ -105,9 +106,12 @@ export function CrmLeadsGrid({
       value: (r) => r.stage,
       groupable: true,
       cell: (r) => (
-        <span className="inline-flex rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
-          {LEAD_STAGE_LABELS[r.stage] ?? r.stage}
-        </span>
+        <div>
+          <span className="inline-flex rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+            {LEAD_STAGE_LABELS[r.stage] ?? r.stage}
+          </span>
+          {r.lostReason && <p className="mt-0.5 text-[10px] text-rose-600">{r.lostReason}</p>}
+        </div>
       ),
       exportValue: (r) => LEAD_STAGE_LABELS[r.stage] ?? r.stage,
     },
@@ -156,6 +160,9 @@ export function CrmLeadsGrid({
     { name: "expectedValue", label: "Giá trị dự kiến (VNĐ)", type: "number", min: 0, defaultValue: l.expectedValue },
     { name: "probability", label: "Xác suất (%)", type: "number", min: 0, max: 100, defaultValue: l.probability },
     { name: "ownerName", label: "Phụ trách", defaultValue: l.ownerName ?? "" },
+    ...(l.stage === "LOST"
+      ? [{ name: "lostReason", label: "Lý do trượt thầu", defaultValue: l.lostReason ?? "", fullWidth: true as const }]
+      : []),
     { name: "nextActionDate", label: "Ngày liên hệ tiếp theo", type: "date", defaultValue: l.nextActionDate ? l.nextActionDate.slice(0, 10) : "" },
     { name: "customerId", label: "Khách hàng liên kết", type: "select", options: customerOptions, defaultValue: l.customerId ?? "", fullWidth: true },
     { name: "notes", label: "Ghi chú", type: "textarea", defaultValue: l.notes ?? "", fullWidth: true },
@@ -201,12 +208,24 @@ export function CrmLeadsGrid({
                 confirmText={`Chốt cơ hội ${l.leadNo} là THẮNG?`}
                 className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
               />
-              <ActionButton
+              <EditModalButton
+                title={`Ghi nhận trượt thầu ${l.leadNo}`}
                 action={updateLeadStageAction}
-                fields={{ id: l.id, stage: "LOST" }}
-                label="Thua"
-                confirmText={`Đánh dấu cơ hội ${l.leadNo} là THUA?`}
-                className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+                hiddenFields={{ id: l.id, stage: "LOST" }}
+                fields={[
+                  {
+                    name: "lostReason",
+                    label: "Lý do trượt thầu *",
+                    type: "textarea",
+                    required: true,
+                    fullWidth: true,
+                    placeholder: "VD: Giá cao hơn đối thủ / không đáp ứng tiến độ...",
+                  },
+                ]}
+                triggerLabel="Thua"
+                triggerClassName="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+                submitLabel="Xác nhận trượt thầu"
+                showIcon={false}
               />
             </>
           )}

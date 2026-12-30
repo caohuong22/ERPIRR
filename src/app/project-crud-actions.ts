@@ -34,28 +34,103 @@ const done = { ok: true as const };
 // PHIẾU KHẢO SÁT (SURVEY)
 // ==========================================
 const surveyFields = {
+  surveyTemplate: z.enum(["LANDSCAPE", "AGRICULTURE"]).default("LANDSCAPE"),
   waterSource: z.enum(["CITY", "WELL", "POND", "TANK"]),
   staticPressureBar: z.coerce.number().min(0).max(100).default(0),
   flowAvailableM3h: z.coerce.number().min(0).default(0),
   powerSupply: z.enum(["1P_220V", "3P_380V", "SOLAR"]),
   cropOrLandscape: z.string().trim().optional(),
+  greenAreaM2: z.coerce.number().min(0).default(0),
+  hasLandscapeDrawing: z.coerce.boolean().default(false),
+  controllerLocation: z.string().trim().optional(),
+  tankLocation: z.string().trim().optional(),
+  aestheticRequirement: z.string().trim().optional(),
+  slopeDescription: z.string().trim().optional(),
+  waterQuality: z.string().trim().optional(),
+  filtrationRequirement: z.string().trim().optional(),
+  cropType: z.string().trim().optional(),
+  rowSpacingM: z.coerce.number().min(0).default(0),
+  plantSpacingM: z.coerce.number().min(0).default(0),
+  fertigationNeed: z.coerce.boolean().default(false),
   notes: z.string().trim().optional(),
 };
+
+function surveyFormValues(formData: FormData) {
+  return {
+    surveyTemplate: formData.get("surveyTemplate") || "LANDSCAPE",
+    waterSource: formData.get("waterSource"),
+    staticPressureBar: formData.get("staticPressureBar") ?? 0,
+    flowAvailableM3h: formData.get("flowAvailableM3h") ?? 0,
+    powerSupply: formData.get("powerSupply"),
+    cropOrLandscape: formData.get("cropOrLandscape") || undefined,
+    greenAreaM2: formData.get("greenAreaM2") ?? 0,
+    hasLandscapeDrawing: formData.get("hasLandscapeDrawing") === "on" || formData.get("hasLandscapeDrawing") === "true",
+    controllerLocation: formData.get("controllerLocation") || undefined,
+    tankLocation: formData.get("tankLocation") || undefined,
+    aestheticRequirement: formData.get("aestheticRequirement") || undefined,
+    slopeDescription: formData.get("slopeDescription") || undefined,
+    waterQuality: formData.get("waterQuality") || undefined,
+    filtrationRequirement: formData.get("filtrationRequirement") || undefined,
+    cropType: formData.get("cropType") || undefined,
+    rowSpacingM: formData.get("rowSpacingM") ?? 0,
+    plantSpacingM: formData.get("plantSpacingM") ?? 0,
+    fertigationNeed: formData.get("fertigationNeed") === "on" || formData.get("fertigationNeed") === "true",
+    notes: formData.get("notes") || undefined,
+  };
+}
+
+interface SurveyDataInput {
+  surveyTemplate: "LANDSCAPE" | "AGRICULTURE";
+  waterSource: "CITY" | "WELL" | "POND" | "TANK";
+  staticPressureBar: number;
+  flowAvailableM3h: number;
+  powerSupply: "1P_220V" | "3P_380V" | "SOLAR";
+  cropOrLandscape?: string;
+  greenAreaM2: number;
+  hasLandscapeDrawing: boolean;
+  controllerLocation?: string;
+  tankLocation?: string;
+  aestheticRequirement?: string;
+  slopeDescription?: string;
+  waterQuality?: string;
+  filtrationRequirement?: string;
+  cropType?: string;
+  rowSpacingM: number;
+  plantSpacingM: number;
+  fertigationNeed: boolean;
+  notes?: string;
+}
+
+function surveyDataPayload(d: SurveyDataInput) {
+  return {
+    surveyTemplate: d.surveyTemplate,
+    waterSource: d.waterSource,
+    staticPressureBar: d.staticPressureBar,
+    flowAvailableM3h: d.flowAvailableM3h,
+    powerSupply: d.powerSupply,
+    cropOrLandscape: d.cropOrLandscape || null,
+    greenAreaM2: d.greenAreaM2,
+    hasLandscapeDrawing: d.hasLandscapeDrawing,
+    controllerLocation: d.controllerLocation || null,
+    tankLocation: d.tankLocation || null,
+    aestheticRequirement: d.aestheticRequirement || null,
+    slopeDescription: d.slopeDescription || null,
+    waterQuality: d.waterQuality || null,
+    filtrationRequirement: d.filtrationRequirement || null,
+    cropType: d.cropType || null,
+    rowSpacingM: d.rowSpacingM,
+    plantSpacingM: d.plantSpacingM,
+    fertigationNeed: d.fertigationNeed,
+    notes: d.notes || null,
+  };
+}
 
 export async function createSurveyAction(formData: FormData) {
   const user = await requireRole(["DIRECTOR", "DESIGN", "PM_SITE"]);
   if (!user) return err(ACCESS_DENIED_MESSAGE);
   const parsed = z
     .object({ projectId: z.string().min(1), ...surveyFields })
-    .safeParse({
-      projectId: formData.get("projectId"),
-      waterSource: formData.get("waterSource"),
-      staticPressureBar: formData.get("staticPressureBar") ?? 0,
-      flowAvailableM3h: formData.get("flowAvailableM3h") ?? 0,
-      powerSupply: formData.get("powerSupply"),
-      cropOrLandscape: formData.get("cropOrLandscape") || undefined,
-      notes: formData.get("notes") || undefined,
-    });
+    .safeParse({ projectId: formData.get("projectId"), ...surveyFormValues(formData) });
   if (!parsed.success) return err(parsed.error.issues[0]?.message ?? "Dữ liệu khảo sát không hợp lệ");
   const d = parsed.data;
   if (!(await canAccessProject(user, d.projectId))) return err("Bạn chưa được phân công vào dự án này.");
@@ -66,12 +141,7 @@ export async function createSurveyAction(formData: FormData) {
       data: {
         projectId: d.projectId,
         surveyNo,
-        waterSource: d.waterSource,
-        staticPressureBar: d.staticPressureBar,
-        flowAvailableM3h: d.flowAvailableM3h,
-        powerSupply: d.powerSupply,
-        cropOrLandscape: d.cropOrLandscape || null,
-        notes: d.notes || null,
+        ...surveyDataPayload(d),
       },
     });
     await writeAudit(
@@ -97,15 +167,7 @@ export async function updateSurveyAction(formData: FormData) {
   if (!user) return err(ACCESS_DENIED_MESSAGE);
   const parsed = z
     .object({ id: z.string().min(1, "Thiếu phiếu khảo sát"), ...surveyFields })
-    .safeParse({
-      id: formData.get("id"),
-      waterSource: formData.get("waterSource"),
-      staticPressureBar: formData.get("staticPressureBar") ?? 0,
-      flowAvailableM3h: formData.get("flowAvailableM3h") ?? 0,
-      powerSupply: formData.get("powerSupply"),
-      cropOrLandscape: formData.get("cropOrLandscape") || undefined,
-      notes: formData.get("notes") || undefined,
-    });
+    .safeParse({ id: formData.get("id"), ...surveyFormValues(formData) });
   if (!parsed.success) return err(parsed.error.issues[0]?.message ?? "Dữ liệu khảo sát không hợp lệ");
   const d = parsed.data;
   const existing = await prisma.siteSurvey.findUnique({ where: { id: d.id } });
@@ -114,14 +176,7 @@ export async function updateSurveyAction(formData: FormData) {
 
   await prisma.siteSurvey.update({
     where: { id: existing.id },
-    data: {
-      waterSource: d.waterSource,
-      staticPressureBar: d.staticPressureBar,
-      flowAvailableM3h: d.flowAvailableM3h,
-      powerSupply: d.powerSupply,
-      cropOrLandscape: d.cropOrLandscape || null,
-      notes: d.notes || null,
-    },
+    data: surveyDataPayload(d),
   });
   await writeAudit({
     actor: user,

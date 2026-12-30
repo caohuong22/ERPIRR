@@ -4,13 +4,19 @@ import {
   rejectDailySiteReportAction,
   reopenDailySiteReportAction,
 } from "@/app/actions";
-import { ActionButton } from "@/components/edit-modal";
+import { ActionButton, EditModalButton } from "@/components/edit-modal";
 import { DsrForm } from "@/components/dsr-form";
 import { PayrollLockControls } from "@/components/payroll-lock-controls";
 import { StatusBadge } from "@/components/status-badge";
 import { TimesheetsGrid, type TimesheetGridRow } from "@/components/timesheet-grid";
 import { InlineActionButton } from "@/components/wallet-inline-actions";
+import {
+  createWorkAssignmentAction,
+  deleteWorkAssignmentAction,
+  updateWorkAssignmentStatusAction,
+} from "@/app/work-assignment-actions";
 import { getSession } from "@/lib/auth";
+import { prisma } from "@/lib/db";
 import { formatDateVi, formatNumber, formatVnd } from "@/lib/format";
 import { getAccessibleProjectIds } from "@/lib/project-access";
 import { getSiteWorkWorkspace } from "@/lib/queries/erp-queries";
@@ -31,6 +37,20 @@ export default async function SiteWorkPage() {
   const canApproveDsr = role === "DIRECTOR" || role === "PM_SITE";
   const canLockPayroll = role === "DIRECTOR" || role === "ACCOUNTING";
   const canUnlockPayroll = role === "DIRECTOR";
+  const canAssign = ["DIRECTOR", "PM_SITE", "DESIGN"].includes(role);
+  const canUpdateAssignment = ["DIRECTOR", "PM_SITE"].includes(role);
+  const assignments = await prisma.workAssignment.findMany({
+    where: Array.isArray(accessibleProjectIds)
+      ? { projectId: { in: accessibleProjectIds } }
+      : {},
+    include: {
+      project: { select: { code: true } },
+      task: { select: { title: true, phaseCode: true } },
+      zone: { select: { zoneCode: true, zoneName: true } },
+    },
+    orderBy: [{ workDate: "desc" }, { createdAt: "desc" }],
+    take: 100,
+  });
   const now = new Date();
   const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 
@@ -82,6 +102,153 @@ export default async function SiteWorkPage() {
         canLock={canLockPayroll}
         canUnlock={canUnlockPayroll}
       />
+
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              Kế hoạch Giao việc theo Zone / Hạng mục ({assignments.length})
+            </h2>
+            <p className="text-xs text-slate-500">
+              Chỉ huy trưởng giao đầu việc ngày/tuần kèm định mức mục tiêu; DSR đối chiếu tiến độ WBS theo công tác này.
+            </p>
+          </div>
+          {canAssign && (
+            <EditModalButton
+              title="Giao việc thi công"
+              action={createWorkAssignmentAction}
+              fields={[
+                {
+                  name: "projectId",
+                  label: "Dự án *",
+                  type: "select",
+                  options: data.projects.map((p) => ({ value: p.id, label: `${p.code} — ${p.name}` })),
+                  required: true,
+                  fullWidth: true,
+                },
+                {
+                  name: "taskId",
+                  label: "Đầu việc WBS",
+                  type: "select",
+                  options: [
+                    { value: "", label: "— Không gắn WBS —" },
+                    ...data.tasks.map((t) => ({
+                      value: t.id,
+                      label: `${t.project.code} · ${t.phaseCode}: ${t.title}`,
+                    })),
+                  ],
+                  fullWidth: true,
+                },
+                {
+                  name: "zoneId",
+                  label: "Zone / Lô tưới",
+                  type: "select",
+                  options: [
+                    { value: "", label: "— Toàn dự án —" },
+                    ...data.zones.map((z) => ({ value: z.id, label: `${z.zoneCode} — ${z.zoneName}` })),
+                  ],
+                  fullWidth: true,
+                },
+                { name: "assignedTo", label: "Người / Tổ nhận việc *", required: true },
+                { name: "uom", label: "ĐVT", defaultValue: "m" },
+                { name: "workDate", label: "Ngày bắt đầu *", type: "date", required: true, defaultValue: currentMonth + "-01" },
+                { name: "endDate", label: "Ngày kết thúc (nếu giao tuần)", type: "date" },
+                { name: "targetQty", label: "Định mức mục tiêu", type: "number", min: 0, step: "any", defaultValue: 0 },
+                { name: "note", label: "Yêu cầu kỹ thuật", type: "textarea", fullWidth: true },
+              ]}
+              triggerLabel="+ Giao việc"
+              triggerClassName="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              submitLabel="Giao việc"
+              showIcon={false}
+            />
+          )}
+        </div>
+        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+          <table className="w-full min-w-[900px] text-left text-xs">
+            <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+              <tr>
+                <th className="px-3 py-2">Dự án / Zone</th>
+                <th className="px-3 py-2">Đầu việc WBS</th>
+                <th className="px-3 py-2">Người / Tổ</th>
+                <th className="px-3 py-2">Thời gian</th>
+                <th className="px-3 py-2 text-right">Mục tiêu</th>
+                <th className="px-3 py-2">Trạng thái</th>
+                {canUpdateAssignment && <th className="px-3 py-2 text-right">Thao tác</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {assignments.length === 0 && (
+                <tr>
+                  <td colSpan={canUpdateAssignment ? 7 : 6} className="px-3 py-6 text-center text-slate-500">
+                    Chưa có kế hoạch giao việc nào.
+                  </td>
+                </tr>
+              )}
+              {assignments.map((a) => (
+                <tr key={a.id}>
+                  <td className="px-3 py-2 text-slate-700">
+                    <span className="font-mono font-bold text-emerald-700">{a.project.code}</span>
+                    {a.zone ? ` · ${a.zone.zoneCode}` : ""}
+                  </td>
+                  <td className="px-3 py-2 text-slate-700">{a.task?.title ?? "—"}</td>
+                  <td className="px-3 py-2 font-semibold text-slate-900">{a.assignedTo}</td>
+                  <td className="px-3 py-2 text-slate-600">
+                    {formatDateVi(a.workDate)}{a.endDate ? ` → ${formatDateVi(a.endDate)}` : ""}
+                    {a.note ? <p className="text-[10px] text-slate-400">{a.note}</p> : null}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums font-medium">
+                    {formatNumber(a.targetQty)} {a.uom}
+                  </td>
+                  <td className="px-3 py-2">
+                    <span
+                      className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                        a.status === "DONE"
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                          : a.status === "IN_PROGRESS"
+                            ? "border-sky-200 bg-sky-50 text-sky-700"
+                            : a.status === "CANCELLED"
+                              ? "border-rose-200 bg-rose-50 text-rose-700"
+                              : "border-amber-200 bg-amber-50 text-amber-700"
+                      }`}
+                    >
+                      {a.status === "PLANNED" ? "Kế hoạch" : a.status === "IN_PROGRESS" ? "Đang làm" : a.status === "DONE" ? "Hoàn thành" : "Đã huỷ"}
+                    </span>
+                  </td>
+                  {canUpdateAssignment && (
+                    <td className="px-3 py-2 text-right">
+                      <div className="flex justify-end gap-1">
+                        {a.status === "PLANNED" && (
+                          <ActionButton
+                            action={updateWorkAssignmentStatusAction}
+                            fields={{ id: a.id, status: "IN_PROGRESS" }}
+                            label="Bắt đầu"
+                            className="rounded-md border border-sky-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-sky-700"
+                          />
+                        )}
+                        {a.status !== "DONE" && (
+                          <ActionButton
+                            action={updateWorkAssignmentStatusAction}
+                            fields={{ id: a.id, status: "DONE" }}
+                            label="Xong"
+                            className="rounded-md border border-emerald-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-emerald-700"
+                          />
+                        )}
+                        <ActionButton
+                          action={deleteWorkAssignmentAction}
+                          fields={{ id: a.id }}
+                          label="Xoá"
+                          confirmText="Xoá phiếu giao việc này?"
+                          className="rounded-md border border-rose-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-rose-600"
+                        />
+                      </div>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       <section className="space-y-3">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -147,15 +314,29 @@ export default async function SiteWorkPage() {
               0
             );
             const expenseTotal = dsr.expenses.reduce((s, e) => s + e.amount, 0);
-            let photos: string[] = [];
-            if (dsr.photosJson) {
+            const parsePhotoList = (raw?: string | null): string[] => {
+              if (!raw) return [];
               try {
-                const parsedPhotos = JSON.parse(dsr.photosJson) as unknown;
-                if (Array.isArray(parsedPhotos)) {
-                  photos = parsedPhotos.filter((p): p is string => typeof p === "string");
+                const parsedPhotos: unknown = JSON.parse(raw);
+                return Array.isArray(parsedPhotos)
+                  ? parsedPhotos.filter((p): p is string => typeof p === "string")
+                  : [];
+              } catch {
+                return [];
+              }
+            };
+            const photosBefore = parsePhotoList(dsr.photosBeforeJson);
+            const photosAfter = parsePhotoList(dsr.photosAfterJson);
+            const photos = parsePhotoList(dsr.photosJson);
+            let equipmentUsage: Array<{ name: string; hours?: number; qty?: number; note?: string }> = [];
+            if (dsr.equipmentUsageJson) {
+              try {
+                const parsedEquipment: unknown = JSON.parse(dsr.equipmentUsageJson);
+                if (Array.isArray(parsedEquipment)) {
+                  equipmentUsage = parsedEquipment as typeof equipmentUsage;
                 }
               } catch {
-                photos = [];
+                equipmentUsage = [];
               }
             }
             return (
@@ -228,8 +409,16 @@ export default async function SiteWorkPage() {
                     )}
                   </div>
                 </div>
-                {(dsr.approvedBy || dsr.rejectReason || dsr.issuesBlockers || photos.length > 0) && (
+                {(dsr.approvedBy || dsr.rejectReason || dsr.issuesBlockers || photos.length > 0 || equipmentUsage.length > 0) && (
                   <div className="mt-2 space-y-1.5 rounded-lg bg-white px-3 py-2 text-[11px] text-slate-600">
+                    {equipmentUsage.length > 0 && (
+                      <p>
+                        <strong className="text-slate-800">Ca máy:</strong>{" "}
+                        {equipmentUsage
+                          .map((eq) => `${eq.name}${eq.hours ? ` ${eq.hours}h` : ""}${eq.qty ? ` ×${eq.qty}` : ""}${eq.note ? ` (${eq.note})` : ""}`)
+                          .join(" · ")}
+                      </p>
+                    )}
                     {dsr.approvedBy && (
                       <p>
                         Duyệt bởi: <strong className="text-slate-800">{dsr.approvedBy}</strong>
@@ -245,16 +434,36 @@ export default async function SiteWorkPage() {
                     {photos.length > 0 && (
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium text-slate-500">Ảnh hiện trường:</span>
-                        {photos.map((photo, index) => (
-                          <a
-                            key={photo}
-                            href={`/api/files/${photo}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700 hover:bg-emerald-100"
-                          >
-                            Ảnh #{index + 1}
-                          </a>
+                        {(photosBefore.length > 0 || photosAfter.length > 0 ? (
+                          <>
+                            {photosBefore.map((photo, index) => (
+                              <a key={`b-${photo}`} href={`/api/files/${photo}`} target="_blank" rel="noreferrer" className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 font-semibold text-sky-700">
+                                Trước #{index + 1}
+                              </a>
+                            ))}
+                            {photosAfter.map((photo, index) => (
+                              <a key={`a-${photo}`} href={`/api/files/${photo}`} target="_blank" rel="noreferrer" className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
+                                Sau #{index + 1}
+                              </a>
+                            ))}
+                            {photos.filter((p) => !photosBefore.includes(p) && !photosAfter.includes(p)).map((photo, index) => (
+                              <a key={`p-${photo}`} href={`/api/files/${photo}`} target="_blank" rel="noreferrer" className="rounded-md border border-slate-200 bg-white px-2 py-0.5 font-semibold text-slate-700">
+                                Ảnh #{index + 1}
+                              </a>
+                            ))}
+                          </>
+                        ) : (
+                          photos.map((photo, index) => (
+                            <a
+                              key={photo}
+                              href={`/api/files/${photo}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700 hover:bg-emerald-100"
+                            >
+                              Ảnh #{index + 1}
+                            </a>
+                          ))
                         ))}
                       </div>
                     )}

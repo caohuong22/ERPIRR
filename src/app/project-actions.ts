@@ -688,6 +688,62 @@ export async function createProjectTaskAction(formData: FormData) {
   return { ok: true };
 }
 
+const STANDARD_WBS_PHASES = [
+  { phaseCode: "P1_PREP", title: "1. Tập kết vật tư & Định vị tuyến ống / đầu tưới", uom: "m" },
+  { phaseCode: "P2_MAIN_PUMP", title: "2. Đào rãnh, lắp ống trục chính & Trạm bơm / lọc", uom: "m" },
+  { phaseCode: "P3_LATERAL_VALVE", title: "3. Lắp ống nhánh, hộp van điện từ & đi dây tín hiệu", uom: "m" },
+  { phaseCode: "P4_PRESSURE_TEST", title: "4. Thử áp đường ống & Nghiệm thu phần ngầm (trước lấp đất)", uom: "zone" },
+  { phaseCode: "P5_EMITTER_CTRL", title: "5. Lắp đầu tưới / dây nhỏ giọt & đấu nối tủ điều khiển", uom: "điểm" },
+  { phaseCode: "P6_COMMISSION", title: "6. Chạy thử, căn chỉnh lưu lượng & Bàn giao", uom: "zone" },
+] as const;
+
+/** Khởi tạo nhanh 6 giai đoạn WBS chuẩn MEPF ngành tưới cho dự án (chỉ tạo phase chưa có). */
+export async function generateStandardWbsAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "DESIGN", "PM_SITE"]);
+  if (!user) return { ok: false, error: ACCESS_DENIED_MESSAGE };
+  const projectId = String(formData.get("projectId") ?? "").trim();
+  if (!projectId) return { ok: false, error: "Thiếu dự án" };
+  if (!(await canAccessProject(user, projectId))) {
+    return { ok: false, error: "Bạn chưa được phân công vào dự án này." };
+  }
+  const existing = await prisma.projectTask.findMany({
+    where: { projectId },
+    select: { phaseCode: true },
+  });
+  const existingPhases = new Set(existing.map((t) => t.phaseCode));
+  const toCreate = STANDARD_WBS_PHASES.filter((p) => !existingPhases.has(p.phaseCode));
+  if (toCreate.length === 0) {
+    return { ok: false, error: "Dự án đã có đủ 6 giai đoạn WBS chuẩn." };
+  }
+  await prisma.$transaction(async (tx) => {
+    await tx.projectTask.createMany({
+      data: toCreate.map((p) => ({
+        projectId,
+        phaseCode: p.phaseCode,
+        title: p.title,
+        uom: p.uom,
+        targetQty: 0,
+        status: "NOT_STARTED",
+      })),
+    });
+    await writeAudit(
+      {
+        actor: user,
+        action: "STANDARD_WBS_GENERATED",
+        entityType: "PROJECT_TASK",
+        entityId: projectId,
+        projectId,
+        summary: `${user.name} khởi tạo ${toCreate.length} giai đoạn WBS chuẩn MEPF ngành tưới (${toCreate.map((p) => p.phaseCode).join(", ")})`,
+        metadata: { phases: toCreate.map((p) => p.phaseCode) },
+      },
+      tx
+    );
+  });
+  revalidateProjectPaths(projectId);
+  revalidatePath("/site-work");
+  return { ok: true };
+}
+
 const subcontractOrderSchema = z.object({
   projectId: z.string().min(1),
   subcontractorId: z.string().min(1),

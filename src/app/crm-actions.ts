@@ -26,6 +26,7 @@ const leadSchema = z.object({
   expectedValue: z.coerce.number().min(0).default(0),
   probability: z.coerce.number().int().min(0).max(100).default(10),
   ownerName: z.string().trim().max(100).optional(),
+  lostReason: z.string().trim().max(500).optional(),
   nextActionDate: z.string().optional(),
   notes: z.string().trim().max(1000).optional(),
   customerId: z.string().optional(),
@@ -118,6 +119,7 @@ export async function updateLeadAction(formData: FormData) {
       expectedValue: z.coerce.number().min(0).default(0),
       probability: z.coerce.number().int().min(0).max(100).default(10),
       ownerName: z.string().trim().max(100).optional(),
+      lostReason: z.string().trim().max(500).optional(),
       nextActionDate: z.string().optional(),
       notes: z.string().trim().max(1000).optional(),
       customerId: z.string().optional(),
@@ -133,6 +135,7 @@ export async function updateLeadAction(formData: FormData) {
       expectedValue: formData.get("expectedValue") ?? 0,
       probability: formData.get("probability") ?? 10,
       ownerName: formData.get("ownerName") || undefined,
+      lostReason: formData.get("lostReason") || undefined,
       nextActionDate: formData.get("nextActionDate") || undefined,
       notes: formData.get("notes") || undefined,
       customerId: formData.get("customerId") || undefined,
@@ -159,6 +162,7 @@ export async function updateLeadAction(formData: FormData) {
       expectedValue: d.expectedValue,
       probability: d.probability,
       ownerName: d.ownerName || null,
+      lostReason: d.stage === "LOST" ? d.lostReason || null : null,
       nextActionDate: parseDateOrNull(d.nextActionDate),
       notes: d.notes || null,
       customerId: d.customerId || null,
@@ -180,9 +184,20 @@ export async function updateLeadStageAction(formData: FormData) {
   const user = await requireRole(["DIRECTOR", "SALES"]);
   if (!user) return { ok: false as const, error: ACCESS_DENIED_MESSAGE };
   const parsed = z
-    .object({ id: z.string().min(1), stage: z.enum(LEAD_STAGES) })
-    .safeParse({ id: formData.get("id"), stage: formData.get("stage") });
+    .object({
+      id: z.string().min(1),
+      stage: z.enum(LEAD_STAGES),
+      lostReason: z.string().trim().max(500).optional(),
+    })
+    .safeParse({
+      id: formData.get("id"),
+      stage: formData.get("stage"),
+      lostReason: formData.get("lostReason") || undefined,
+    });
   if (!parsed.success) return { ok: false as const, error: "Giai đoạn không hợp lệ" };
+  if (parsed.data.stage === "LOST" && !parsed.data.lostReason) {
+    return { ok: false as const, error: "Vui lòng nhập lý do trượt thầu" };
+  }
   const lead = await prisma.crmLead.findUnique({ where: { id: parsed.data.id } });
   if (!lead) return { ok: false as const, error: "Không tìm thấy cơ hội" };
   const probability =
@@ -193,15 +208,19 @@ export async function updateLeadStageAction(formData: FormData) {
         : lead.probability;
   await prisma.crmLead.update({
     where: { id: lead.id },
-    data: { stage: parsed.data.stage, probability },
+    data: {
+      stage: parsed.data.stage,
+      probability,
+      lostReason: parsed.data.stage === "LOST" ? parsed.data.lostReason || null : null,
+    },
   });
   await writeAudit({
     actor: user,
     action: "CRM_LEAD_STAGE_CHANGED",
     entityType: "CRM_LEAD",
     entityId: lead.id,
-    summary: `${user.name} chuyển cơ hội ${lead.leadNo} từ ${lead.stage} → ${parsed.data.stage}`,
-    metadata: { leadNo: lead.leadNo, from: lead.stage, to: parsed.data.stage },
+    summary: `${user.name} chuyển cơ hội ${lead.leadNo} từ ${lead.stage} → ${parsed.data.stage}${parsed.data.lostReason ? ` — lý do: ${parsed.data.lostReason}` : ""}`,
+    metadata: { leadNo: lead.leadNo, from: lead.stage, to: parsed.data.stage, lostReason: parsed.data.lostReason ?? null },
   });
   revalidateCrm();
   return { ok: true as const };

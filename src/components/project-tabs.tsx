@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
-import { collectMilestonePaymentAction } from "@/app/project-actions";
+import { collectMilestonePaymentAction, generateStandardWbsAction } from "@/app/project-actions";
 import {
   approveBoqVersionAction,
   approveVariationOrderAction,
@@ -63,11 +63,24 @@ interface ProjectTabsProps {
   surveys: Array<{
     id: string;
     surveyNo: string;
+    surveyTemplate: string;
     waterSource: string;
     staticPressureBar: number;
     flowAvailableM3h: number;
     powerSupply: string;
     cropOrLandscape: string | null;
+    greenAreaM2: number;
+    hasLandscapeDrawing: boolean;
+    controllerLocation: string | null;
+    tankLocation: string | null;
+    aestheticRequirement: string | null;
+    slopeDescription: string | null;
+    waterQuality: string | null;
+    filtrationRequirement: string | null;
+    cropType: string | null;
+    rowSpacingM: number;
+    plantSpacingM: number;
+    fertigationNeed: boolean;
     notes: string | null;
   }>;
   zones: Array<{
@@ -260,14 +273,39 @@ const POWER_OPTIONS = [
 ];
 
 function surveyFields(s: {
+  surveyTemplate?: string;
   waterSource: string;
   staticPressureBar: number;
   flowAvailableM3h: number;
   powerSupply: string;
   cropOrLandscape: string | null;
+  greenAreaM2?: number;
+  hasLandscapeDrawing?: boolean;
+  controllerLocation?: string | null;
+  tankLocation?: string | null;
+  aestheticRequirement?: string | null;
+  slopeDescription?: string | null;
+  waterQuality?: string | null;
+  filtrationRequirement?: string | null;
+  cropType?: string | null;
+  rowSpacingM?: number;
+  plantSpacingM?: number;
+  fertigationNeed?: boolean;
   notes: string | null;
 }) {
   return [
+    {
+      name: "surveyTemplate",
+      label: "Mẫu khảo sát *",
+      type: "select" as const,
+      options: [
+        { value: "LANDSCAPE", label: "Cảnh quan (Biệt thự / Resort / Công viên)" },
+        { value: "AGRICULTURE", label: "Nông nghiệp (Trang trại / Vườn cây)" },
+      ],
+      defaultValue: s.surveyTemplate ?? "LANDSCAPE",
+      required: true,
+      fullWidth: true,
+    },
     {
       name: "waterSource",
       label: "Nguồn nước *",
@@ -300,9 +338,82 @@ function surveyFields(s: {
     },
     {
       name: "cropOrLandscape",
-      label: "Cây trồng / Cảnh quan",
+      label: "Cây trồng / Mô tả cảnh quan",
       defaultValue: s.cropOrLandscape ?? "",
       fullWidth: true,
+    },
+    // Mẫu Cảnh quan
+    {
+      name: "greenAreaM2",
+      label: "[Cảnh quan] Diện tích mảng xanh (m²)",
+      type: "number" as const,
+      min: 0,
+      defaultValue: s.greenAreaM2 ?? 0,
+    },
+    {
+      name: "hasLandscapeDrawing",
+      label: "[Cảnh quan] Có bản vẽ kiến trúc / cảnh quan",
+      type: "checkbox" as const,
+      defaultValue: s.hasLandscapeDrawing ?? false,
+    },
+    {
+      name: "controllerLocation",
+      label: "[Cảnh quan] Vị trí tủ điều khiển",
+      defaultValue: s.controllerLocation ?? "",
+    },
+    {
+      name: "tankLocation",
+      label: "[Cảnh quan] Vị trí bể nước / nguồn cấp",
+      defaultValue: s.tankLocation ?? "",
+    },
+    {
+      name: "aestheticRequirement",
+      label: "[Cảnh quan] Yêu cầu thẩm mỹ (âm đất, chống phá hoại...)",
+      defaultValue: s.aestheticRequirement ?? "",
+      fullWidth: true,
+    },
+    // Mẫu Nông nghiệp
+    {
+      name: "slopeDescription",
+      label: "[Nông nghiệp] Độ dốc / Địa hình",
+      defaultValue: s.slopeDescription ?? "",
+    },
+    {
+      name: "waterQuality",
+      label: "[Nông nghiệp] Chất lượng nước (cát, sét, phèn...)",
+      defaultValue: s.waterQuality ?? "",
+    },
+    {
+      name: "filtrationRequirement",
+      label: "[Nông nghiệp] Yêu cầu lọc (cát / đĩa / ly tâm)",
+      defaultValue: s.filtrationRequirement ?? "",
+    },
+    {
+      name: "cropType",
+      label: "[Nông nghiệp] Loại cây trồng",
+      defaultValue: s.cropType ?? "",
+    },
+    {
+      name: "rowSpacingM",
+      label: "[Nông nghiệp] Khoảng cách hàng (m)",
+      type: "number" as const,
+      min: 0,
+      step: "any",
+      defaultValue: s.rowSpacingM ?? 0,
+    },
+    {
+      name: "plantSpacingM",
+      label: "[Nông nghiệp] Khoảng cách cây (m)",
+      type: "number" as const,
+      min: 0,
+      step: "any",
+      defaultValue: s.plantSpacingM ?? 0,
+    },
+    {
+      name: "fertigationNeed",
+      label: "[Nông nghiệp] Cần châm phân tự động",
+      type: "checkbox" as const,
+      defaultValue: s.fertigationNeed ?? false,
     },
     {
       name: "notes",
@@ -409,6 +520,7 @@ export function ProjectTabs(props: ProjectTabsProps) {
                   action={createSurveyAction}
                   hiddenFields={{ projectId: props.projectId }}
                   fields={surveyFields({
+                    surveyTemplate: "LANDSCAPE",
                     waterSource: "CITY",
                     staticPressureBar: 2,
                     flowAvailableM3h: 3,
@@ -434,11 +546,15 @@ export function ProjectTabs(props: ProjectTabsProps) {
                     key={s.id}
                     className="col-span-full grid gap-3 rounded-lg bg-slate-50 p-4 text-sm sm:grid-cols-4"
                   >
+                    <div className="col-span-full flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-semibold text-slate-900">{s.surveyNo}</span>
+                      <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                        {s.surveyTemplate === "AGRICULTURE" ? "Mẫu Nông nghiệp" : "Mẫu Cảnh quan"}
+                      </span>
+                    </div>
                     <div>
-                      <span className="text-xs text-slate-500">Mã phiếu & Nguồn nước</span>
-                      <p className="font-semibold text-slate-900">
-                        {s.surveyNo} • {s.waterSource}
-                      </p>
+                      <span className="text-xs text-slate-500">Nguồn nước</span>
+                      <p className="font-semibold text-slate-900">{s.waterSource}</p>
                     </div>
                     <div>
                       <span className="text-xs text-slate-500">Áp lực tĩnh / Lưu lượng</span>
@@ -454,6 +570,11 @@ export function ProjectTabs(props: ProjectTabsProps) {
                       <span className="text-xs text-slate-500">Cây trồng / Cảnh quan</span>
                       <p className="font-medium text-slate-800">{s.cropOrLandscape ?? "—"}</p>
                     </div>
+                    <p className="col-span-full text-xs text-slate-600">
+                      {s.surveyTemplate === "AGRICULTURE"
+                        ? `Nông nghiệp · Độ dốc: ${s.slopeDescription || "—"} · Chất lượng nước: ${s.waterQuality || "—"} · Lọc: ${s.filtrationRequirement || "—"} · Hàng × cây: ${s.rowSpacingM || "—"} × ${s.plantSpacingM || "—"} m · Châm phân: ${s.fertigationNeed ? "Có" : "Không"}`
+                        : `Cảnh quan · Diện tích mảng xanh: ${s.greenAreaM2 || "—"} m² · Bản vẽ: ${s.hasLandscapeDrawing ? "Có" : "Không"} · Tủ: ${s.controllerLocation || "—"} · Bể: ${s.tankLocation || "—"} · Thẩm mỹ: ${s.aestheticRequirement || "—"}`}
+                    </p>
                     {s.notes && (
                       <p className="col-span-full text-xs text-slate-600">
                         Ghi chú kỹ thuật: {s.notes}
@@ -592,6 +713,12 @@ export function ProjectTabs(props: ProjectTabsProps) {
                       </p>
                     </div>
                     <div className="flex flex-wrap justify-end gap-2">
+                      <Link
+                        href={`/projects/${props.projectId}/boq-compare`}
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        So sánh phiên bản BOQ
+                      </Link>
                       {props.boq.status !== "APPROVED" && props.boq.status !== "SUBMITTED" && props.canEditPlan && (
                         <ActionButton
                           action={submitBoqVersionAction}
@@ -978,9 +1105,20 @@ export function ProjectTabs(props: ProjectTabsProps) {
 
           <div className="grid gap-6 lg:grid-cols-2">
             <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <h3 className="mb-3 text-base font-semibold text-slate-900">
-                Tiến độ Thi công (Cập nhật từ Báo cáo ngày DSR)
-              </h3>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-base font-semibold text-slate-900">
+                  Tiến độ Thi công (Cập nhật từ Báo cáo ngày DSR)
+                </h3>
+                {props.canEditPlan && (
+                  <ActionButton
+                    action={generateStandardWbsAction}
+                    fields={{ projectId: props.projectId }}
+                    label="Khởi tạo WBS 6 giai đoạn"
+                    confirmText="Bổ sung các giai đoạn WBS chuẩn MEPF ngành tưới còn thiếu cho dự án này (không xoá đầu việc hiện có)?"
+                    className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
+                  />
+                )}
+              </div>
               <div className="space-y-3">
                 {props.tasks.map((t) => (
                   <div key={t.id} className="space-y-1.5">

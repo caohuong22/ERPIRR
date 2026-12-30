@@ -5,6 +5,7 @@ import { PlusCircle, X } from "lucide-react";
 import { createDailySiteReportAction } from "@/app/actions";
 import { calculateLaborDayCost } from "@/lib/domain/irrigation-math";
 import { formatVnd } from "@/lib/format";
+import { uploadReceiptFile } from "@/lib/upload-client";
 
 interface DsrFormProps {
   projects: Array<{ id: string; code: string; name: string }>;
@@ -45,6 +46,14 @@ interface WorkerRow {
   workUnits: "0.5" | "1";
   overtimeHours: string;
   siteAllowanceAmount: string;
+  note: string;
+}
+
+interface EquipmentRow {
+  key: string;
+  name: string;
+  hours: string;
+  qty: string;
   note: string;
 }
 
@@ -99,6 +108,9 @@ export function DsrForm(props: DsrFormProps) {
       },
     ];
   });
+  const [equipmentRows, setEquipmentRows] = useState<EquipmentRow[]>([]);
+  const [photosBefore, setPhotosBefore] = useState<string[]>([]);
+  const [photosAfter, setPhotosAfter] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -197,6 +209,21 @@ export function DsrForm(props: DsrFormProps) {
         }))
       )
     );
+    fd.set(
+      "equipmentUsageJson",
+      JSON.stringify(
+        equipmentRows
+          .filter((r) => r.name.trim())
+          .map((r) => ({
+            name: r.name.trim(),
+            hours: r.hours ? Number(r.hours) : undefined,
+            qty: r.qty ? Number(r.qty) : undefined,
+            note: r.note.trim() || undefined,
+          }))
+      )
+    );
+    fd.set("photosBeforeJson", JSON.stringify(photosBefore));
+    fd.set("photosAfterJson", JSON.stringify(photosAfter));
     fd.set(
       "workersJson",
       JSON.stringify(
@@ -589,6 +616,149 @@ export function DsrForm(props: DsrFormProps) {
               </div>
             );
           })}
+        </div>
+      </div>
+
+      {/* Ca máy & ảnh hiện trường trước/sau */}
+      <div className="mt-5 grid gap-4 rounded-lg border border-slate-200 bg-slate-50/60 p-4 lg:grid-cols-2">
+        <div>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+                Ca máy thi công hôm nay
+              </h3>
+              <p className="text-[11px] text-slate-500">Máy đào, máy hàn nhiệt, xe cẩu… (phục vụ căn cứ nghiệm thu / thanh toán)</p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setEquipmentRows((rows) => [
+                  ...rows,
+                  { key: newKey(), name: "", hours: "", qty: "", note: "" },
+                ])
+              }
+              className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              + Ca máy
+            </button>
+          </div>
+          <div className="space-y-2">
+            {equipmentRows.length === 0 && (
+              <p className="text-[11px] text-slate-500">Chưa khai báo ca máy.</p>
+            )}
+            {equipmentRows.map((row) => (
+              <div key={row.key} className="grid grid-cols-12 gap-1.5 rounded-lg border border-slate-200 bg-white p-2 text-xs">
+                <input
+                  value={row.name}
+                  onChange={(e) =>
+                    setEquipmentRows((rows) =>
+                      rows.map((r) => (r.key === row.key ? { ...r, name: e.target.value } : r))
+                    )
+                  }
+                  placeholder="Tên máy *"
+                  className="col-span-5 rounded border border-slate-300 px-2 py-1"
+                />
+                <input
+                  value={row.hours}
+                  onChange={(e) =>
+                    setEquipmentRows((rows) =>
+                      rows.map((r) => (r.key === row.key ? { ...r, hours: e.target.value } : r))
+                    )
+                  }
+                  type="number"
+                  min="0"
+                  step="0.5"
+                  placeholder="Giờ"
+                  className="col-span-2 rounded border border-slate-300 px-2 py-1"
+                />
+                <input
+                  value={row.qty}
+                  onChange={(e) =>
+                    setEquipmentRows((rows) =>
+                      rows.map((r) => (r.key === row.key ? { ...r, qty: e.target.value } : r))
+                    )
+                  }
+                  type="number"
+                  min="0"
+                  step="1"
+                  placeholder="Ca/SL"
+                  className="col-span-2 rounded border border-slate-300 px-2 py-1"
+                />
+                <input
+                  value={row.note}
+                  onChange={(e) =>
+                    setEquipmentRows((rows) =>
+                      rows.map((r) => (r.key === row.key ? { ...r, note: e.target.value } : r))
+                    )
+                  }
+                  placeholder="Ghi chú"
+                  className="col-span-2 rounded border border-slate-300 px-2 py-1"
+                />
+                <button
+                  type="button"
+                  onClick={() => setEquipmentRows((rows) => rows.filter((r) => r.key !== row.key))}
+                  className="col-span-1 rounded text-rose-600 hover:bg-rose-50"
+                  title="Xoá dòng"
+                >
+                  <X className="mx-auto h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+            Ảnh hiện trường (trước / sau thi công)
+          </h3>
+          {(
+            [
+              ["TRƯỚC", photosBefore, setPhotosBefore],
+              ["SAU", photosAfter, setPhotosAfter],
+            ] as const
+          ).map(([label, paths, setter]) => (
+            <div key={label} className="rounded-lg border border-slate-200 bg-white p-2.5 text-xs">
+              <label className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-slate-700">Ảnh {label} ({paths.length}/5)</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="max-w-[190px] text-[11px]"
+                  onChange={async (e) => {
+                    const files = Array.from(e.target.files ?? []).slice(0, 5 - paths.length);
+                    e.target.value = "";
+                    if (files.length === 0) return;
+                    const uploaded: string[] = [];
+                    for (const file of files) {
+                      const res = await uploadReceiptFile(file, "dsr");
+                      if (res.ok) uploaded.push(res.path);
+                      else setError(res.error);
+                    }
+                    if (uploaded.length > 0) setter((prev) => [...prev, ...uploaded].slice(0, 5));
+                  }}
+                />
+              </label>
+              {paths.length > 0 && (
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {paths.map((path, idx) => (
+                    <span key={path} className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px]">
+                      <a href={`/api/files/${path}`} target="_blank" rel="noreferrer" className="text-sky-700 underline">
+                        {label} #{idx + 1}
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => setter((prev) => prev.filter((p) => p !== path))}
+                        className="text-rose-600"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
         </div>
       </div>
 
