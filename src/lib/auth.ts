@@ -31,14 +31,14 @@ function sign(data: string): string {
   return createHmac("sha256", sessionSecret()).update(data).digest("base64url");
 }
 
-function createToken(userId: string): string {
+function createToken(userId: string, sessionVersion: number): string {
   const payload = Buffer.from(
-    JSON.stringify({ uid: userId, exp: Date.now() + SESSION_TTL_MS })
+    JSON.stringify({ uid: userId, sv: sessionVersion, exp: Date.now() + SESSION_TTL_MS })
   ).toString("base64url");
   return `${payload}.${sign(payload)}`;
 }
 
-function verifyToken(token: string): { uid: string } | null {
+function verifyToken(token: string): { uid: string; sv: number } | null {
   const [payload, signature] = token.split(".");
   if (!payload || !signature) return null;
 
@@ -51,21 +51,25 @@ function verifyToken(token: string): { uid: string } | null {
   try {
     const parsed = JSON.parse(
       Buffer.from(payload, "base64url").toString("utf8")
-    ) as { uid?: unknown; exp?: unknown };
-    if (typeof parsed.uid !== "string" || typeof parsed.exp !== "number") {
+    ) as { uid?: unknown; sv?: unknown; exp?: unknown };
+    if (
+      typeof parsed.uid !== "string" ||
+      typeof parsed.sv !== "number" ||
+      typeof parsed.exp !== "number"
+    ) {
       return null;
     }
     if (parsed.exp < Date.now()) return null;
-    return { uid: parsed.uid };
+    return { uid: parsed.uid, sv: parsed.sv };
   } catch {
     return null;
   }
 }
 
-export async function createSession(userId: string): Promise<void> {
+export async function createSession(userId: string, sessionVersion = 0): Promise<void> {
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
   const cookieStore = await cookies();
-  cookieStore.set(SESSION_COOKIE, createToken(userId), {
+  cookieStore.set(SESSION_COOKIE, createToken(userId, sessionVersion), {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.SESSION_COOKIE_SECURE === "true",
@@ -88,9 +92,17 @@ export async function getSession(): Promise<{ user: SessionUser } | null> {
 
   const user = await prisma.user.findUnique({
     where: { id: verified.uid },
-    select: { id: true, name: true, email: true, role: true, isActive: true },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      role: true,
+      isActive: true,
+      sessionVersion: true,
+    },
   });
-  if (!user || !user.isActive) return null;
+  // Phiên cũ (sessionVersion khác) bị vô hiệu hóa khi đổi mật khẩu hoặc khóa tài khoản
+  if (!user || !user.isActive || user.sessionVersion !== verified.sv) return null;
 
   return {
     user: {

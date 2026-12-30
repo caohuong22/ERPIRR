@@ -21,7 +21,8 @@ async function main() {
     }
     await prisma.user.update({
       where: { id: user.id },
-      data: { passwordHash: hashPassword(password) },
+      // Tăng sessionVersion để đăng xuất mọi phiên đang hoạt động của tài khoản này
+      data: { passwordHash: hashPassword(password), sessionVersion: { increment: 1 } },
     });
     await prisma.auditLog.create({
       data: {

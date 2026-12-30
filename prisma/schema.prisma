@@ -16,8 +16,10 @@ model User {
   email        String   @unique
   name         String
   role         String   @default("PM_SITE") // DIRECTOR | SALES | DESIGN | PM_SITE | WAREHOUSE | ACCOUNTING | OM_TECH
-  passwordHash String
-  isActive     Boolean  @default(true)
+  passwordHash   String
+  isActive       Boolean  @default(true)
+  // Tăng khi đổi mật khẩu/khóa tài khoản để vô hiệu hóa toàn bộ phiên đăng nhập cũ
+  sessionVersion Int      @default(0)
   wallet       EngineerWallet?
   projectMembers ProjectMember[]
   comments     Comment[]

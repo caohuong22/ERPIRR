@@ -80,7 +80,7 @@ export async function loginAction(
   }
 
   loginAttempts.delete(email);
-  await createSession(user.id);
+  await createSession(user.id, user.sessionVersion);
   const next = parsed.data.next;
   const target = next && next.startsWith("/") && !next.startsWith("//") ? next : "/";
   redirect(target);
