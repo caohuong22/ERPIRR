@@ -176,7 +176,7 @@ export function WorkforceForms({ projects, workers }: WorkforceFormsProps) {
                 <input
                   name="monthlyBaseSalary"
                   type="number"
-                  step="500000"
+                  step="1"
                   defaultValue="13000000"
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
@@ -190,7 +190,7 @@ export function WorkforceForms({ projects, workers }: WorkforceFormsProps) {
                 <input
                   name="dailyWageRate"
                   type="number"
-                  step="20000"
+                  step="1"
                   defaultValue="420000"
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
@@ -205,7 +205,7 @@ export function WorkforceForms({ projects, workers }: WorkforceFormsProps) {
               <input
                 name="defaultSiteAllowance"
                 type="number"
-                step="10000"
+                step="1"
                 defaultValue="100000"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
@@ -298,7 +298,7 @@ export function WorkforceForms({ projects, workers }: WorkforceFormsProps) {
               <input
                 name="grossAmount"
                 type="number"
-                step="50000"
+                step="1"
                 defaultValue="2000000"
                 required
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -312,7 +312,7 @@ export function WorkforceForms({ projects, workers }: WorkforceFormsProps) {
               <input
                 name="deductedAdvanceAmount"
                 type="number"
-                step="50000"
+                step="1"
                 defaultValue="0"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
@@ -470,7 +470,7 @@ export function WorkforceForms({ projects, workers }: WorkforceFormsProps) {
               <input
                 name="defaultPieceRate"
                 type="number"
-                step="5000"
+                step="1"
                 defaultValue="150000"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />

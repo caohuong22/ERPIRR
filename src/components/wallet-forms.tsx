@@ -263,7 +263,7 @@ export function WalletForms({
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Số tiền đề xuất (VNĐ) *</label>
-              <input name="amount" type="number" min="10000" step="10000" defaultValue="2000000" required className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              <input name="amount" type="number" min="10000" step="1" defaultValue="2000000" required className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Mục đích *</label>
@@ -332,7 +332,7 @@ export function WalletForms({
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Số tiền (VNĐ) *</label>
-              <input name="amount" type="number" min="1000" step="1000" value={claimAmount} onChange={(e) => setClaimAmount(e.target.value)} required className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              <input name="amount" type="number" min="1000" step="1" value={claimAmount} onChange={(e) => setClaimAmount(e.target.value)} required className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Ngày chi</label>
@@ -447,7 +447,7 @@ export function WalletForms({
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Số tiền chuyển (VNĐ) *</label>
-              <input name="amount" type="number" min="10000" step="10000" defaultValue="500000" required className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              <input name="amount" type="number" min="10000" step="1" defaultValue="500000" required className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
             </div>
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-medium text-slate-700">Ghi chú</label>
@@ -488,7 +488,7 @@ export function WalletForms({
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Số tiền hoàn (VNĐ) *</label>
-              <input name="amount" type="number" min="1000" step="1000" required className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              <input name="amount" type="number" min="1000" step="1" required className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Ghi chú</label>
@@ -521,7 +521,7 @@ export function WalletForms({
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Hạn mức (VNĐ) *</label>
-              <input name="advanceLimit" type="number" min="0" step="100000" placeholder="VD: 10000000" required className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              <input name="advanceLimit" type="number" min="0" step="1" placeholder="VD: 10000000" required className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
             </div>
           </div>
           <div className="mt-4 flex justify-end gap-2">

@@ -290,7 +290,7 @@ export function StockMovementForm({
           <input
             name="inputQty"
             type="number"
-            step="0.1"
+            step="any"
             min="0.1"
             value={quantity}
             onChange={(e) => setQuantity(e.target.value)}

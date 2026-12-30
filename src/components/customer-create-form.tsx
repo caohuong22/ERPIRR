@@ -79,7 +79,7 @@ export function CustomerCreateForm() {
               name="creditLimit"
               type="number"
               min={0}
-              step={1000}
+              step={1}
               placeholder="Hạn mức công nợ (đ)"
               className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />

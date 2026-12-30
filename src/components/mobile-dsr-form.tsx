@@ -324,7 +324,7 @@ export function MobileDsrForm({
             <input
               type="number"
               inputMode="decimal"
-              step="0.1"
+              step="any"
               min="0.1"
               value={qty}
               onChange={(event) => setQty(event.target.value)}
@@ -431,7 +431,7 @@ export function MobileDsrForm({
                 <input
                   type="number"
                   min="0"
-                  step="0.5"
+                  step="any"
                   value={line.overtimeHours}
                   onChange={(event) => updateLine(line.key, { overtimeHours: event.target.value })}
                   placeholder="OT (h)"

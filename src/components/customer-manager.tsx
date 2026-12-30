@@ -188,7 +188,7 @@ export function CustomerManager({
                       name="creditLimit"
                       type="number"
                       min={0}
-                      step={1000}
+                      step={1}
                       defaultValue={editing.creditLimit}
                       className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                     />

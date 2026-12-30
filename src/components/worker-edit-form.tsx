@@ -168,7 +168,7 @@ export function WorkerEditForm({
                   name="defaultSiteAllowance"
                   type="number"
                   min={0}
-                  step={10000}
+                  step={1}
                   defaultValue={worker.defaultSiteAllowance}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
                 />
@@ -183,7 +183,7 @@ export function WorkerEditForm({
                     name="monthlyBaseSalary"
                     type="number"
                     min={0}
-                    step={500000}
+                    step={1}
                     defaultValue={worker.monthlyBaseSalary}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
                   />
@@ -201,7 +201,7 @@ export function WorkerEditForm({
                     name="dailyWageRate"
                     type="number"
                     min={0}
-                    step={20000}
+                    step={1}
                     defaultValue={worker.dailyWageRate}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
                   />

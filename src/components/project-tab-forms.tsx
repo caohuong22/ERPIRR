@@ -95,7 +95,7 @@ export function AddZoneForm({ projectId }: { projectId: string }) {
             <input
               name="designFlowM3h"
               type="number"
-              step="0.1"
+              step="any"
               placeholder="Lưu lượng (m³/h)"
               defaultValue="3.5"
               className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
@@ -103,7 +103,7 @@ export function AddZoneForm({ projectId }: { projectId: string }) {
             <input
               name="workingPressureBar"
               type="number"
-              step="0.1"
+              step="any"
               placeholder="Áp suất (bar)"
               defaultValue="2.1"
               className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
@@ -231,7 +231,7 @@ export function AddBoqLineForm({
               <input
                 name="qty"
                 type="number"
-                step="0.1"
+                step="any"
                 min="0.1"
                 defaultValue="10"
                 required
@@ -705,7 +705,7 @@ export function SubcontractAndTaskForms({
           <input
             name="contractAmount"
             type="number"
-            step="500000"
+            step="1"
             defaultValue="10000000"
             required
             placeholder="Giá trị khoán (VNĐ)"
@@ -758,7 +758,7 @@ export function SubcontractAndTaskForms({
           <input
             name="certifiedAmount"
             type="number"
-            step="100000"
+            step="1"
             defaultValue="5000000"
             placeholder="Giá trị nghiệm thu (VNĐ)"
             className="rounded border border-slate-300 px-2.5 py-1.5 text-xs"

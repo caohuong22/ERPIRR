@@ -146,7 +146,7 @@ export function WalletLibrary({
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Mức chuẩn gợi ý (VNĐ)</label>
-              <input name="defaultLimit" type="number" min="0" step="10000" defaultValue="0" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" />
+              <input name="defaultLimit" type="number" min="0" step="1" defaultValue="0" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" />
             </div>
           </div>
           <div className="mt-3 flex justify-end gap-2">
@@ -181,7 +181,7 @@ export function WalletLibrary({
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Số tiền mặc định (VNĐ)</label>
-              <input name="defaultAmount" type="number" min="0" step="1000" defaultValue="0" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" />
+              <input name="defaultAmount" type="number" min="0" step="1" defaultValue="0" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" />
             </div>
             <div className="sm:col-span-4">
               <label className="mb-1 block text-xs font-medium text-slate-700">Từ khóa gõ tắt (phân cách bằng dấu phẩy)</label>

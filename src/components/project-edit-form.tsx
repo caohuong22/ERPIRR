@@ -319,7 +319,7 @@ export function ProjectEditForm({
                 <input
                   name="lat"
                   type="number"
-                  step="0.000001"
+                  step="any"
                   defaultValue={project.lat ?? ""}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
                 />
@@ -332,7 +332,7 @@ export function ProjectEditForm({
                 <input
                   name="lng"
                   type="number"
-                  step="0.000001"
+                  step="any"
                   defaultValue={project.lng ?? ""}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
                 />
@@ -346,7 +346,7 @@ export function ProjectEditForm({
                   name="siteRadiusM"
                   type="number"
                   min="0"
-                  step="50"
+                  step="1"
                   defaultValue={project.siteRadiusM}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
                 />

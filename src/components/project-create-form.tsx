@@ -281,7 +281,7 @@ export function ProjectCreateForm({
               <input
                 name="lat"
                 type="number"
-                step="0.000001"
+                step="any"
                 placeholder="VD: 10.8038"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
               />
@@ -294,7 +294,7 @@ export function ProjectCreateForm({
               <input
                 name="lng"
                 type="number"
-                step="0.000001"
+                step="any"
                 placeholder="VD: 106.7336"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
               />
@@ -308,7 +308,7 @@ export function ProjectCreateForm({
                 name="siteRadiusM"
                 type="number"
                 min="0"
-                step="50"
+                step="1"
                 defaultValue="500"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
               />

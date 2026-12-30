@@ -387,7 +387,7 @@ export function DsrForm(props: DsrFormProps) {
                   <label className="mb-1 block text-[11px] font-medium text-slate-600">Khối lượng *</label>
                   <input
                     type="number"
-                    step="0.1"
+                    step="any"
                     min="0.1"
                     required
                     value={row.qtyDoneToday}
@@ -530,7 +530,7 @@ export function DsrForm(props: DsrFormProps) {
                     <label className="mb-1 block text-[11px] font-medium text-slate-600">Số công</label>
                     <input
                       type="number"
-                      step="0.5"
+                      step="any"
                       min="0.5"
                       max="1"
                       disabled={row.shift !== "FULL_DAY"}
@@ -543,7 +543,7 @@ export function DsrForm(props: DsrFormProps) {
                     <label className="mb-1 block text-[11px] font-medium text-slate-600">OT (h)</label>
                     <input
                       type="number"
-                      step="0.5"
+                      step="any"
                       min="0"
                       max="12"
                       value={row.overtimeHours}
@@ -555,7 +555,7 @@ export function DsrForm(props: DsrFormProps) {
                     <label className="mb-1 block text-[11px] font-medium text-slate-600">Phụ cấp (đ)</label>
                     <input
                       type="number"
-                      step="10000"
+                      step="1"
                       min="0"
                       value={row.siteAllowanceAmount}
                       onChange={(e) => updateWorkerRow(row.key, { siteAllowanceAmount: e.target.value })}
@@ -608,7 +608,7 @@ export function DsrForm(props: DsrFormProps) {
           <input
             name="expenseAmount"
             type="number"
-            step="50000"
+            step="1"
             min="0"
             defaultValue="0"
             className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"

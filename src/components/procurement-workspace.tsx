@@ -151,7 +151,7 @@ function ReceivePartialForm({
             <input
               type="number"
               min="0"
-              step="0.01"
+              step="any"
               value={qtys[l.lineId] ?? ""}
               onChange={(event) => setQtys((prev) => ({ ...prev, [l.lineId]: event.target.value }))}
               className="w-24 shrink-0 rounded-lg border border-slate-300 px-2 py-1 text-right text-xs"
@@ -623,7 +623,7 @@ export function ProcurementWorkspace({
                     <input
                       type="number"
                       min="0.01"
-                      step="0.01"
+                      step="any"
                       value={line.qty}
                       onChange={(e) => setMrLines((rows) => rows.map((r) => (r.key === line.key ? { ...r, qty: e.target.value } : r)))}
                       placeholder="SL"
@@ -694,7 +694,7 @@ export function ProcurementWorkspace({
                         <option key={it.id} value={it.id}>{it.sku} — {it.name}</option>
                       ))}
                     </select>
-                    <input type="number" min="0.01" step="0.01" value={line.qty} onChange={(e) => setPoLines((rows) => rows.map((r) => (r.key === line.key ? { ...r, qty: e.target.value } : r)))} placeholder="SL" className="col-span-2 rounded-lg border border-slate-300 px-1.5 py-1.5 text-xs" />
+                    <input type="number" min="0.01" step="any" value={line.qty} onChange={(e) => setPoLines((rows) => rows.map((r) => (r.key === line.key ? { ...r, qty: e.target.value } : r)))} placeholder="SL" className="col-span-2 rounded-lg border border-slate-300 px-1.5 py-1.5 text-xs" />
                     <input type="number" min="0" step="1" value={line.unitPrice} onChange={(e) => setPoLines((rows) => rows.map((r) => (r.key === line.key ? { ...r, unitPrice: e.target.value } : r)))} placeholder="Đơn giá" className="col-span-3 rounded-lg border border-slate-300 px-1.5 py-1.5 text-xs" />
                     {poLines.length > 1 ? (
                       <button type="button" onClick={() => setPoLines((rows) => rows.filter((r) => r.key !== line.key))} className="col-span-1 rounded-md border border-slate-200 text-[11px] text-slate-500 hover:text-rose-600">×</button>

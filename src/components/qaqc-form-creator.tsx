@@ -146,7 +146,7 @@ export function QaqcFormCreator({ projects, zones }: QaqcCreatorProps) {
               <input
                 name="testPressureBar"
                 type="number"
-                step="0.5"
+                step="any"
                 defaultValue="7.5"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
@@ -174,7 +174,7 @@ export function QaqcFormCreator({ projects, zones }: QaqcCreatorProps) {
               <input
                 name="measuredFlowM3h"
                 type="number"
-                step="0.1"
+                step="any"
                 defaultValue="4.8"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
