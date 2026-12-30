@@ -4,8 +4,13 @@ import { type FormEvent, useState, useTransition } from "react";
 import {
   createServiceTicketAction,
   createWarrantyRecordAction,
+  deleteServiceTicketAction,
+  deleteWarrantyRecordAction,
   resolveServiceTicketAction,
+  updateServiceTicketAction,
+  updateWarrantyRecordAction,
 } from "@/app/warranty-actions";
+import { EditModalButton } from "@/components/edit-modal";
 import { SmartGrid, type SmartGridColumn } from "@/components/smart-grid";
 import { StatusBadge } from "@/components/status-badge";
 import { formatCompactVnd, formatVnd } from "@/lib/format";
@@ -280,12 +285,16 @@ export function WarrantyWorkspace({
   warranties,
   tickets,
   canManage,
+  canManageWarranty = false,
+  canDeleteTicket = false,
 }: {
   projects: { id: string; code: string; name: string }[];
   contracts: { id: string; contractNo: string; projectId: string }[];
   warranties: WarrantyRow[];
   tickets: TicketRow[];
   canManage: boolean;
+  canManageWarranty?: boolean;
+  canDeleteTicket?: boolean;
 }) {
   const warrantyColumns: SmartGridColumn<WarrantyRow>[] = [
     {
@@ -443,6 +452,52 @@ export function WarrantyWorkspace({
           exportFileName="ERPIRR-Ticket-bao-hanh"
           viewModule="WARRANTY_TICKETS"
           emptyText="Chưa có ticket bảo hành / dịch vụ."
+          rowActions={
+            canManage
+              ? (r) => (
+                  <EditModalButton
+                    title={`Sửa ticket ${r.ticketNo}`}
+                    description={`${r.projectCode} — ${r.projectName}`}
+                    action={updateServiceTicketAction}
+                    hiddenFields={{ id: r.id }}
+                    fields={[
+                      {
+                        name: "ticketType",
+                        label: "Loại ticket *",
+                        type: "select",
+                        options: Object.entries(TICKET_TYPE_LABELS).map(([value, label]) => ({ value, label })),
+                        defaultValue: r.ticketType,
+                        required: true,
+                      },
+                      {
+                        name: "issueDescription",
+                        label: "Mô tả sự cố / công việc *",
+                        type: "textarea",
+                        defaultValue: r.issueDescription,
+                        required: true,
+                        fullWidth: true,
+                      },
+                      { name: "assignedTo", label: "KTV / Tổ xử lý", defaultValue: r.assignedTo ?? "" },
+                      {
+                        name: "scheduledDate",
+                        label: "Ngày hẹn xử lý",
+                        type: "date",
+                        defaultValue: r.scheduledDate ? r.scheduledDate.slice(0, 10) : "",
+                      },
+                      {
+                        name: "chargeAmount",
+                        label: "Phí thu (VNĐ)",
+                        type: "number",
+                        min: 0,
+                        defaultValue: r.chargeAmount,
+                      },
+                    ]}
+                    deleteAction={canDeleteTicket ? deleteServiceTicketAction : undefined}
+                    deleteConfirmText={`Xoá ticket ${r.ticketNo} (${r.ticketType})?`}
+                  />
+                )
+              : undefined
+          }
           footerSummary={(filtered) => (
             <span>
               {filtered.length} ticket · Đang mở: {filtered.filter((r) => r.status !== "RESOLVED").length} · Phí thu:{" "}
@@ -517,6 +572,49 @@ export function WarrantyWorkspace({
           exportFileName="ERPIRR-Ho-so-bao-hanh"
           viewModule="WARRANTY_RECORDS"
           emptyText="Chưa có hồ sơ bảo hành."
+          rowActions={
+            canManageWarranty
+              ? (r) => (
+                  <EditModalButton
+                    title={`Sửa hồ sơ bảo hành — HĐ ${r.contractNo}`}
+                    description={`${r.projectCode} — ${r.projectName}`}
+                    action={updateWarrantyRecordAction}
+                    hiddenFields={{ id: r.id }}
+                    fields={[
+                      {
+                        name: "startDate",
+                        label: "Ngày bắt đầu bảo hành *",
+                        type: "date",
+                        defaultValue: r.startDate.slice(0, 10),
+                        required: true,
+                      },
+                      {
+                        name: "endDate",
+                        label: "Ngày kết thúc bảo hành *",
+                        type: "date",
+                        defaultValue: r.endDate.slice(0, 10),
+                        required: true,
+                      },
+                      {
+                        name: "maintenanceFrequency",
+                        label: "Bảo trì định kỳ",
+                        type: "select",
+                        options: Object.entries(FREQ_LABELS).map(([value, label]) => ({ value, label })),
+                        defaultValue: r.maintenanceFrequency,
+                      },
+                      {
+                        name: "nextPmDate",
+                        label: "Lần bảo trì kế tiếp",
+                        type: "date",
+                        defaultValue: r.nextPmDate ? r.nextPmDate.slice(0, 10) : "",
+                      },
+                    ]}
+                    deleteAction={deleteWarrantyRecordAction}
+                    deleteConfirmText={`Xoá hồ sơ bảo hành của hợp đồng ${r.contractNo}?`}
+                  />
+                )
+              : undefined
+          }
           footerSummary={(filtered) => (
             <span>
               {filtered.length} hồ sơ bảo hành · Tổng ticket mở: {filtered.reduce((s, r) => s + r.openTicketCount, 0)}

@@ -643,3 +643,227 @@ export async function paySupplierInvoiceAction(formData: FormData) {
     message: `Đã thanh toán ${Math.round(d.amount).toLocaleString("vi-VN")} đ cho HĐ ${invoice.invoiceNo} (phiếu ${paymentNo}) — ${newStatus === "PAID" ? "đã tất toán" : "còn nợ"}`,
   };
 }
+
+export async function updateSupplierAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "WAREHOUSE"]);
+  if (!user) return { ok: false as const, error: ACCESS_DENIED_MESSAGE };
+  const parsed = z
+    .object({
+      id: z.string().min(1, "Thiếu NCC cần sửa"),
+      name: z.string().trim().min(2, "Nhập tên nhà cung cấp"),
+      brandSpecialty: z.string().trim().optional(),
+      phone: z.string().trim().optional(),
+      paymentTerms: z.string().trim().optional(),
+      leadTimeDays: z.coerce.number().int().min(0).max(365).default(7),
+    })
+    .safeParse({
+      id: formData.get("id"),
+      name: formData.get("name"),
+      brandSpecialty: formData.get("brandSpecialty") || undefined,
+      phone: formData.get("phone") || undefined,
+      paymentTerms: formData.get("paymentTerms") || undefined,
+      leadTimeDays: formData.get("leadTimeDays") || 7,
+    });
+  if (!parsed.success) return { ok: false as const, error: parsed.error.issues[0]?.message ?? "Dữ liệu NCC không hợp lệ" };
+  const d = parsed.data;
+  const existing = await prisma.supplier.findUnique({ where: { id: d.id } });
+  if (!existing) return { ok: false as const, error: "Không tìm thấy nhà cung cấp" };
+  await prisma.supplier.update({
+    where: { id: existing.id },
+    data: {
+      name: d.name,
+      brandSpecialty: d.brandSpecialty || null,
+      phone: d.phone || null,
+      paymentTerms: d.paymentTerms || null,
+      leadTimeDays: d.leadTimeDays,
+    },
+  });
+  await writeAudit({
+    actor: user,
+    action: "SUPPLIER_UPDATED",
+    entityType: "SUPPLIER",
+    entityId: existing.id,
+    summary: `${user.name} cập nhật NCC ${existing.code} — ${d.name}`,
+    metadata: { code: existing.code, before: { name: existing.name, phone: existing.phone, leadTimeDays: existing.leadTimeDays }, after: { name: d.name, phone: d.phone, leadTimeDays: d.leadTimeDays } },
+  });
+  revalidateProcurement();
+  return { ok: true as const };
+}
+
+export async function deleteSupplierAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "WAREHOUSE"]);
+  if (!user) return { ok: false as const, error: ACCESS_DENIED_MESSAGE };
+  const id = String(formData.get("id") ?? "").trim();
+  if (!id) return { ok: false as const, error: "Thiếu NCC cần xoá" };
+  const existing = await prisma.supplier.findUnique({ where: { id } });
+  if (!existing) return { ok: false as const, error: "Không tìm thấy nhà cung cấp" };
+  const [pos, invoices] = await Promise.all([
+    prisma.purchaseOrder.count({ where: { supplierId: id } }),
+    prisma.purchaseInvoice.count({ where: { supplierId: id } }),
+  ]);
+  if (pos + invoices > 0) {
+    return { ok: false as const, error: "Nhà cung cấp đã có đơn mua hàng hoặc hóa đơn nên không thể xoá." };
+  }
+  await prisma.supplier.delete({ where: { id } });
+  await writeAudit({
+    actor: user,
+    action: "SUPPLIER_DELETED",
+    entityType: "SUPPLIER",
+    entityId: id,
+    summary: `${user.name} xoá NCC ${existing.code} — ${existing.name}`,
+    metadata: { code: existing.code, name: existing.name },
+  });
+  revalidateProcurement();
+  return { ok: true as const };
+}
+
+export async function updateSupplierInvoiceAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "WAREHOUSE", "ACCOUNTING"]);
+  if (!user) return { ok: false as const, error: ACCESS_DENIED_MESSAGE };
+  const parsed = z
+    .object({
+      id: z.string().min(1, "Thiếu hóa đơn cần sửa"),
+      invoiceNo: z.string().trim().min(1, "Nhập số hóa đơn").max(60),
+      amount: z.coerce.number().positive("Giá trị hóa đơn phải > 0"),
+      dueDate: z.string().optional(),
+      notes: z.string().trim().optional(),
+    })
+    .safeParse({
+      id: formData.get("id"),
+      invoiceNo: formData.get("invoiceNo"),
+      amount: formData.get("amount"),
+      dueDate: formData.get("dueDate") || undefined,
+      notes: formData.get("notes") || undefined,
+    });
+  if (!parsed.success) return { ok: false as const, error: parsed.error.issues[0]?.message ?? "Dữ liệu hóa đơn không hợp lệ" };
+  const d = parsed.data;
+  const invoice = await prisma.purchaseInvoice.findUnique({ where: { id: d.id } });
+  if (!invoice) return { ok: false as const, error: "Không tìm thấy hóa đơn NCC" };
+  if (invoice.paidAmount > 0.009) {
+    return { ok: false as const, error: "Hóa đơn đã phát sinh thanh toán nên không thể sửa — hãy tạo điều chỉnh." };
+  }
+  const duplicate = await prisma.purchaseInvoice.findUnique({ where: { invoiceNo: d.invoiceNo } });
+  if (duplicate && duplicate.id !== invoice.id) {
+    return { ok: false as const, error: `Số hóa đơn ${d.invoiceNo} đã tồn tại` };
+  }
+  let dueDate: Date | null = null;
+  if (d.dueDate) {
+    dueDate = new Date(d.dueDate);
+    if (Number.isNaN(dueDate.getTime())) return { ok: false as const, error: "Hạn thanh toán không hợp lệ" };
+  }
+  await prisma.purchaseInvoice.update({
+    where: { id: invoice.id },
+    data: {
+      invoiceNo: d.invoiceNo,
+      amount: d.amount,
+      dueDate,
+      notes: d.notes || null,
+      status: "UNPAID",
+    },
+  });
+  await writeAudit({
+    actor: user,
+    action: "SUPPLIER_INVOICE_UPDATED",
+    entityType: "PURCHASE_INVOICE",
+    entityId: invoice.id,
+    projectId: invoice.projectId,
+    summary: `${user.name} sửa hóa đơn NCC ${d.invoiceNo} (${Math.round(d.amount).toLocaleString("vi-VN")} đ)`,
+    metadata: { before: { invoiceNo: invoice.invoiceNo, amount: invoice.amount }, after: { invoiceNo: d.invoiceNo, amount: d.amount } },
+  });
+  revalidateProcurement(invoice.projectId);
+  return { ok: true as const };
+}
+
+export async function deleteSupplierInvoiceAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "ACCOUNTING"]);
+  if (!user) return { ok: false as const, error: ACCESS_DENIED_MESSAGE };
+  const id = String(formData.get("id") ?? "").trim();
+  if (!id) return { ok: false as const, error: "Thiếu hóa đơn cần xoá" };
+  const invoice = await prisma.purchaseInvoice.findUnique({ where: { id } });
+  if (!invoice) return { ok: false as const, error: "Không tìm thấy hóa đơn NCC" };
+  const payments = await prisma.supplierPayment.count({ where: { invoiceId: id } });
+  if (invoice.paidAmount > 0.009 || payments > 0) {
+    return { ok: false as const, error: "Hóa đơn đã có thanh toán nên không thể xoá." };
+  }
+  await prisma.purchaseInvoice.delete({ where: { id } });
+  await writeAudit({
+    actor: user,
+    action: "SUPPLIER_INVOICE_DELETED",
+    entityType: "PURCHASE_INVOICE",
+    entityId: id,
+    projectId: invoice.projectId,
+    summary: `${user.name} xoá hóa đơn NCC ${invoice.invoiceNo} (${Math.round(invoice.amount).toLocaleString("vi-VN")} đ)`,
+    metadata: { invoiceNo: invoice.invoiceNo, amount: invoice.amount },
+  });
+  revalidateProcurement(invoice.projectId);
+  return { ok: true as const };
+}
+
+export async function deletePurchaseOrderAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "WAREHOUSE"]);
+  if (!user) return { ok: false as const, error: ACCESS_DENIED_MESSAGE };
+  const id = String(formData.get("id") ?? "").trim();
+  if (!id) return { ok: false as const, error: "Thiếu đơn mua hàng cần xoá" };
+  const po = await prisma.purchaseOrder.findUnique({
+    where: { id },
+    include: { lines: true, invoices: true },
+  });
+  if (!po) return { ok: false as const, error: "Không tìm thấy đơn mua hàng" };
+  const received = po.lines.some((l) => l.receivedBaseQty > 0.0001);
+  if (received || po.invoices.length > 0 || ["PARTIAL_RECEIVED", "RECEIVED", "CLOSED"].includes(po.status)) {
+    return { ok: false as const, error: "PO đã nhập kho hoặc đã có hóa đơn nên không thể xoá." };
+  }
+  await prisma.$transaction(async (tx) => {
+    if (po.materialRequestId) {
+      await tx.materialRequest.update({
+        where: { id: po.materialRequestId },
+        data: { status: "PENDING_APPROVAL" },
+      });
+    }
+    await tx.purchaseOrder.delete({ where: { id } });
+    await writeAudit(
+      {
+        actor: user,
+        action: "PURCHASE_ORDER_DELETED",
+        entityType: "PURCHASE_ORDER",
+        entityId: id,
+        projectId: po.projectId,
+        summary: `${user.name} xoá PO ${po.poNo} (${Math.round(po.totalAmount).toLocaleString("vi-VN")} đ)`,
+        metadata: { poNo: po.poNo, totalAmount: po.totalAmount },
+      },
+      tx
+    );
+  });
+  revalidateProcurement(po.projectId ?? undefined);
+  return { ok: true as const };
+}
+
+export async function deleteMaterialRequestAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "WAREHOUSE", "DESIGN", "PM_SITE"]);
+  if (!user) return { ok: false as const, error: ACCESS_DENIED_MESSAGE };
+  const id = String(formData.get("id") ?? "").trim();
+  if (!id) return { ok: false as const, error: "Thiếu yêu cầu vật tư cần xoá" };
+  const mr = await prisma.materialRequest.findUnique({
+    where: { id },
+    include: { purchaseOrders: true },
+  });
+  if (!mr) return { ok: false as const, error: "Không tìm thấy yêu cầu vật tư" };
+  if (mr.projectId && !(await canAccessProject(user, mr.projectId))) {
+    return { ok: false as const, error: "Bạn chưa được phân công vào dự án này." };
+  }
+  if (mr.purchaseOrders.length > 0) {
+    return { ok: false as const, error: "MR đã được gắn với đơn mua hàng PO nên không thể xoá." };
+  }
+  await prisma.materialRequest.delete({ where: { id } });
+  await writeAudit({
+    actor: user,
+    action: "MATERIAL_REQUEST_DELETED",
+    entityType: "MATERIAL_REQUEST",
+    entityId: id,
+    projectId: mr.projectId,
+    summary: `${user.name} xoá yêu cầu vật tư ${mr.mrNo}`,
+    metadata: { mrNo: mr.mrNo, requestType: mr.requestType },
+  });
+  revalidateProcurement(mr.projectId);
+  return { ok: true as const };
+}

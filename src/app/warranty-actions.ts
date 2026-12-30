@@ -193,3 +193,177 @@ export async function resolveServiceTicketAction(formData: FormData) {
   revalidateWarranty(ticket.projectId);
   return { ok: true as const };
 }
+
+export async function updateWarrantyRecordAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "PM_SITE"]);
+  if (!user) return { ok: false as const, error: ACCESS_DENIED_MESSAGE };
+
+  const parsed = z
+    .object({
+      id: z.string().min(1, "Thiếu hồ sơ bảo hành cần sửa"),
+      startDate: z.string().min(1, "Chọn ngày bắt đầu bảo hành"),
+      endDate: z.string().min(1, "Chọn ngày kết thúc bảo hành"),
+      maintenanceFrequency: z.enum(["NONE", "MONTHLY", "QUARTERLY"]),
+      nextPmDate: z.string().optional(),
+    })
+    .safeParse({
+      id: formData.get("id"),
+      startDate: formData.get("startDate"),
+      endDate: formData.get("endDate"),
+      maintenanceFrequency: formData.get("maintenanceFrequency"),
+      nextPmDate: formData.get("nextPmDate") || undefined,
+    });
+  if (!parsed.success) {
+    return { ok: false as const, error: parsed.error.issues[0]?.message ?? "Dữ liệu bảo hành không hợp lệ" };
+  }
+  const d = parsed.data;
+  const record = await prisma.warrantyRecord.findUnique({ where: { id: d.id } });
+  if (!record) return { ok: false as const, error: "Không tìm thấy hồ sơ bảo hành" };
+  if (!(await canAccessProject(user, record.projectId))) {
+    return { ok: false as const, error: "Bạn chưa được phân công vào dự án này." };
+  }
+  const startDate = new Date(d.startDate);
+  const endDate = new Date(d.endDate);
+  if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime()) || endDate <= startDate) {
+    return { ok: false as const, error: "Ngày bảo hành không hợp lệ (kết thúc phải sau bắt đầu)" };
+  }
+  let nextPmDate: Date | null = null;
+  if (d.nextPmDate) {
+    nextPmDate = new Date(d.nextPmDate);
+    if (Number.isNaN(nextPmDate.getTime())) {
+      return { ok: false as const, error: "Ngày bảo trì kế tiếp không hợp lệ" };
+    }
+  }
+
+  await prisma.warrantyRecord.update({
+    where: { id: record.id },
+    data: { startDate, endDate, maintenanceFrequency: d.maintenanceFrequency, nextPmDate },
+  });
+  await writeAudit({
+    actor: user,
+    action: "WARRANTY_UPDATED",
+    entityType: "WARRANTY_RECORD",
+    entityId: record.id,
+    projectId: record.projectId,
+    summary: `${user.name} cập nhật hồ sơ bảo hành (${d.maintenanceFrequency}): ${d.startDate} → ${d.endDate}`,
+    metadata: {
+      before: {
+        startDate: record.startDate.toISOString(),
+        endDate: record.endDate.toISOString(),
+        maintenanceFrequency: record.maintenanceFrequency,
+      },
+      after: { startDate: d.startDate, endDate: d.endDate, maintenanceFrequency: d.maintenanceFrequency },
+    },
+  });
+  revalidateWarranty(record.projectId);
+  return { ok: true as const };
+}
+
+export async function deleteWarrantyRecordAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "PM_SITE"]);
+  if (!user) return { ok: false as const, error: ACCESS_DENIED_MESSAGE };
+  const id = String(formData.get("id") ?? "").trim();
+  if (!id) return { ok: false as const, error: "Thiếu hồ sơ bảo hành cần xoá" };
+  const record = await prisma.warrantyRecord.findUnique({ where: { id } });
+  if (!record) return { ok: false as const, error: "Không tìm thấy hồ sơ bảo hành" };
+  if (!(await canAccessProject(user, record.projectId))) {
+    return { ok: false as const, error: "Bạn chưa được phân công vào dự án này." };
+  }
+  const ticketCount = await prisma.serviceTicket.count({ where: { warrantyRecordId: id } });
+  if (ticketCount > 0) {
+    return { ok: false as const, error: "Hồ sơ bảo hành đang có ticket gắn vào nên không thể xoá." };
+  }
+  await prisma.warrantyRecord.delete({ where: { id } });
+  await writeAudit({
+    actor: user,
+    action: "WARRANTY_DELETED",
+    entityType: "WARRANTY_RECORD",
+    entityId: id,
+    projectId: record.projectId,
+    summary: `${user.name} xoá hồ sơ bảo hành (${record.maintenanceFrequency})`,
+    metadata: { startDate: record.startDate.toISOString(), endDate: record.endDate.toISOString() },
+  });
+  revalidateWarranty(record.projectId);
+  return { ok: true as const };
+}
+
+export async function updateServiceTicketAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "PM_SITE", "OM_TECH", "DESIGN"]);
+  if (!user) return { ok: false as const, error: ACCESS_DENIED_MESSAGE };
+
+  const parsed = z
+    .object({
+      id: z.string().min(1, "Thiếu ticket cần sửa"),
+      ticketType: z.enum(["WARRANTY_FIX", "SCHEDULED_PM", "PAID_SERVICE"]),
+      issueDescription: z.string().trim().min(5, "Mô tả sự cố tối thiểu 5 ký tự"),
+      assignedTo: z.string().trim().optional(),
+      scheduledDate: z.string().optional(),
+      chargeAmount: z.coerce.number().min(0).default(0),
+    })
+    .safeParse({
+      id: formData.get("id"),
+      ticketType: formData.get("ticketType"),
+      issueDescription: formData.get("issueDescription"),
+      assignedTo: formData.get("assignedTo") || undefined,
+      scheduledDate: formData.get("scheduledDate") || undefined,
+      chargeAmount: formData.get("chargeAmount") || 0,
+    });
+  if (!parsed.success) {
+    return { ok: false as const, error: parsed.error.issues[0]?.message ?? "Dữ liệu ticket không hợp lệ" };
+  }
+  const d = parsed.data;
+  const ticket = await prisma.serviceTicket.findUnique({ where: { id: d.id } });
+  if (!ticket) return { ok: false as const, error: "Không tìm thấy ticket" };
+  if (!(await canAccessProject(user, ticket.projectId))) {
+    return { ok: false as const, error: "Bạn chưa được phân công vào dự án này." };
+  }
+  let scheduledDate: Date | null = null;
+  if (d.scheduledDate) {
+    scheduledDate = new Date(d.scheduledDate);
+    if (Number.isNaN(scheduledDate.getTime())) {
+      return { ok: false as const, error: "Ngày hẹn xử lý không hợp lệ" };
+    }
+  }
+  await prisma.serviceTicket.update({
+    where: { id: ticket.id },
+    data: {
+      ticketType: d.ticketType,
+      issueDescription: d.issueDescription,
+      assignedTo: d.assignedTo || null,
+      scheduledDate,
+      chargeAmount: d.chargeAmount,
+    },
+  });
+  await writeAudit({
+    actor: user,
+    action: "SERVICE_TICKET_UPDATED",
+    entityType: "SERVICE_TICKET",
+    entityId: ticket.id,
+    projectId: ticket.projectId,
+    summary: `${user.name} sửa ticket ${ticket.ticketNo} (${d.ticketType}): ${d.issueDescription.slice(0, 80)}`,
+    metadata: { ticketNo: ticket.ticketNo, before: { ticketType: ticket.ticketType, chargeAmount: ticket.chargeAmount }, after: { ticketType: d.ticketType, chargeAmount: d.chargeAmount } },
+  });
+  revalidateWarranty(ticket.projectId);
+  return { ok: true as const };
+}
+
+export async function deleteServiceTicketAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR"]);
+  if (!user) return { ok: false as const, error: ACCESS_DENIED_MESSAGE };
+  const id = String(formData.get("id") ?? "").trim();
+  if (!id) return { ok: false as const, error: "Thiếu ticket cần xoá" };
+  const ticket = await prisma.serviceTicket.findUnique({ where: { id } });
+  if (!ticket) return { ok: false as const, error: "Không tìm thấy ticket" };
+  await prisma.serviceTicket.delete({ where: { id } });
+  await writeAudit({
+    actor: user,
+    action: "SERVICE_TICKET_DELETED",
+    entityType: "SERVICE_TICKET",
+    entityId: id,
+    projectId: ticket.projectId,
+    summary: `${user.name} xoá ticket ${ticket.ticketNo} (${ticket.ticketType})`,
+    metadata: { ticketNo: ticket.ticketNo, ticketType: ticket.ticketType, chargeAmount: ticket.chargeAmount },
+  });
+  revalidateWarranty(ticket.projectId);
+  return { ok: true as const };
+}

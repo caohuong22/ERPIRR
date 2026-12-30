@@ -1,5 +1,7 @@
 "use client";
 
+import { deleteQaqcFormAction, updateQaqcFormAction } from "@/app/qaqc-actions";
+import { EditModalButton, type ModalField } from "@/components/edit-modal";
 import { SmartGrid, type SmartGridColumn } from "@/components/smart-grid";
 import { StatusBadge } from "@/components/status-badge";
 
@@ -34,6 +36,13 @@ export interface QaqcGridRow {
   signedByClientName: string | null;
   signedAt: string | null;
   payloadEntries: { key: string; label: string; value: string }[];
+  zoneId: string | null;
+  projectId: string;
+  testPressureBar: number | null;
+  durationMinutes: number | null;
+  measuredFlowM3h: number | null;
+  controllerProgram: string | null;
+  zones: Array<{ id: string; zoneCode: string; zoneName: string }>;
 }
 
 function formatDateVN(iso: string | null): string {
@@ -48,7 +57,43 @@ function formatDateVN(iso: string | null): string {
   }).format(d);
 }
 
-export function QaqcFormsGrid({ rows }: { rows: QaqcGridRow[] }) {
+function editFields(r: QaqcGridRow): ModalField[] {
+  const fields: ModalField[] = [
+    { name: "title", label: "Tiêu đề biên bản *", defaultValue: r.title, required: true, fullWidth: true },
+    {
+      name: "zoneId",
+      label: "Zone áp dụng",
+      type: "select",
+      defaultValue: r.zoneId ?? "",
+      options: [
+        { value: "", label: "Toàn dự án / Không gắn Zone" },
+        ...r.zones.map((z) => ({ value: z.id, label: `${z.zoneCode} — ${z.zoneName}` })),
+      ],
+      fullWidth: true,
+    },
+  ];
+  if (r.formType === "PRESSURE_TEST") {
+    fields.push(
+      { name: "testPressureBar", label: "Áp suất thử (bar)", type: "number", min: 0, defaultValue: r.testPressureBar ?? 7 },
+      { name: "durationMinutes", label: "Thời gian giữ áp (phút)", type: "number", min: 0, defaultValue: r.durationMinutes ?? 60 }
+    );
+  }
+  if (r.formType === "COMMISSIONING") {
+    fields.push(
+      { name: "measuredFlowM3h", label: "Lưu lượng đo (m³/h)", type: "number", min: 0, defaultValue: r.measuredFlowM3h ?? 4.5 },
+      { name: "controllerProgram", label: "Chương trình bộ điều khiển", defaultValue: r.controllerProgram ?? "" }
+    );
+  }
+  fields.push({
+    name: "signedByClientName",
+    label: "Khách / CĐT ký duyệt (để trống = chưa ký, trạng thái Chờ duyệt)",
+    defaultValue: r.signedByClientName ?? "",
+    fullWidth: true,
+  });
+  return fields;
+}
+
+export function QaqcFormsGrid({ rows, canEdit = false }: { rows: QaqcGridRow[]; canEdit?: boolean }) {
   const typeOptions = Array.from(new Set(rows.map((r) => r.formType))).map((type) => ({
     value: type,
     label: QAQC_TYPE_LABELS[type] ?? type,
@@ -166,6 +211,21 @@ export function QaqcFormsGrid({ rows }: { rows: QaqcGridRow[] }) {
       exportFileName="ERPIRR-QAQC"
       viewModule="QAQC"
       emptyText="Chưa có biên bản QA/QC phù hợp."
+      rowActions={
+        canEdit
+          ? (r) => (
+              <EditModalButton
+                title={`Sửa biên bản ${r.formNo}`}
+                description={`${QAQC_TYPE_LABELS[r.formType] ?? r.formType} · ${r.projectCode}`}
+                action={updateQaqcFormAction}
+                hiddenFields={{ id: r.id }}
+                fields={editFields(r)}
+                deleteAction={deleteQaqcFormAction}
+                deleteConfirmText={`Xoá biên bản ${r.formNo} — ${r.title}?`}
+              />
+            )
+          : undefined
+      }
       footerSummary={(filtered) => (
         <span>
           {filtered.length} biên bản · Đã duyệt: {filtered.filter((r) => r.status === "APPROVED").length} · Chờ duyệt:{" "}
@@ -221,6 +281,19 @@ export function QaqcFormsGrid({ rows }: { rows: QaqcGridRow[] }) {
             <p className="rounded-xl border border-dashed border-slate-200 p-4 text-slate-500">
               Biểu mẫu này không có thông số kỹ thuật kèm theo.
             </p>
+          )}
+          {canEdit && (
+            <div className="flex justify-end">
+              <EditModalButton
+                title={`Sửa biên bản ${r.formNo}`}
+                description={`${QAQC_TYPE_LABELS[r.formType] ?? r.formType} · ${r.projectCode}`}
+                action={updateQaqcFormAction}
+                hiddenFields={{ id: r.id }}
+                fields={editFields(r)}
+                deleteAction={deleteQaqcFormAction}
+                deleteConfirmText={`Xoá biên bản ${r.formNo} — ${r.title}?`}
+              />
+            </div>
           )}
         </div>
       )}

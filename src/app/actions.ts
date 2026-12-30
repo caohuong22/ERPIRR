@@ -613,6 +613,91 @@ export async function approveDailySiteReportAction(formData: FormData) {
   return { ok: true };
 }
 
+export async function deleteDailySiteReportAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "PM_SITE"]);
+  if (!user) {
+    return { ok: false, error: ACCESS_DENIED_MESSAGE };
+  }
+  const dsrId = String(formData.get("dsrId") ?? "");
+  if (!dsrId) return { ok: false, error: "Thiếu phiếu DSR" };
+
+  const dsr = await prisma.dailySiteReport.findUnique({
+    where: { id: dsrId },
+    include: {
+      project: { select: { code: true } },
+      workLogs: true,
+      timesheets: true,
+    },
+  });
+  if (!dsr) return { ok: false, error: "Không tìm thấy phiếu DSR" };
+  if (!(await canAccessProject(user, dsr.projectId))) {
+    return { ok: false, error: "Bạn chưa được phân công vào dự án này." };
+  }
+  if (dsr.status === "APPROVED" && user.role !== "DIRECTOR") {
+    return { ok: false, error: "Chỉ Giám đốc được xoá DSR đã duyệt." };
+  }
+  const period = dsr.reportDate.toISOString().slice(0, 7);
+  const payrollLock = await prisma.payrollLock.findUnique({ where: { period } });
+  if (payrollLock) {
+    return {
+      ok: false,
+      error: `Kỳ lương ${period} đã bị khóa bởi ${payrollLock.lockedBy} — không thể xoá DSR trong kỳ này.`,
+    };
+  }
+  if (dsr.timesheets.some((t) => t.settlementId)) {
+    return { ok: false, error: "Chấm công của DSR đã được quyết toán lương — không thể xoá." };
+  }
+
+  const laborTotal = dsr.timesheets.reduce((s, t) => s + t.computedLaborCost, 0);
+  await prisma.$transaction(async (tx) => {
+    // Hoàn tác tiến độ WBS đã cộng từ các dòng công tác gắn taskId
+    for (const log of dsr.workLogs) {
+      if (!log.taskId) continue;
+      const task = await tx.projectTask.findUnique({ where: { id: log.taskId } });
+      if (!task) continue;
+      const nextCompleted = Math.max(0, Math.round((task.completedQty - log.qtyDoneToday) * 1000) / 1000);
+      const nextPct =
+        task.targetQty > 0
+          ? Math.min(100, Math.round((nextCompleted / task.targetQty) * 1000) / 10)
+          : 0;
+      await tx.projectTask.update({
+        where: { id: task.id },
+        data: {
+          completedQty: nextCompleted,
+          progressPct: nextPct,
+          status: nextCompleted <= 0.0001 ? "NOT_STARTED" : nextPct >= 100 ? "DONE" : "IN_PROGRESS",
+        },
+      });
+    }
+    await tx.projectExpense.deleteMany({ where: { dsrId: dsr.id } });
+    await tx.laborTimesheet.deleteMany({ where: { dsrId: dsr.id } });
+    await tx.dailySiteReport.delete({ where: { id: dsr.id } });
+    await writeAudit(
+      {
+        actor: user,
+        action: "DAILY_SITE_REPORT_DELETED",
+        entityType: "DAILY_SITE_REPORT",
+        entityId: dsr.id,
+        projectId: dsr.projectId,
+        summary: `${user.name} xoá nhật ký ${dsr.reportNo} — ${dsr.project.code} (${dsr.workLogs.length} công tác, ${dsr.timesheets.length} lượt chấm công)`,
+        metadata: {
+          reportNo: dsr.reportNo,
+          workLogCount: dsr.workLogs.length,
+          timesheetCount: dsr.timesheets.length,
+          laborTotal,
+        },
+      },
+      tx
+    );
+  });
+
+  revalidatePath("/");
+  revalidatePath("/site-work");
+  revalidatePath("/workforce");
+  revalidatePath(`/projects/${dsr.projectId}`);
+  return { ok: true };
+}
+
 const stockMoveSchema = z.object({
   movementType: z.enum(["ISSUE_PROJECT", "RETURN_PROJECT", "GRN_PO", "TRANSFER"]),
   projectId: z.string().optional(),

@@ -6,10 +6,17 @@ import {
   createPurchaseOrderAction,
   createSupplierAction,
   createSupplierInvoiceAction,
+  deleteMaterialRequestAction,
+  deletePurchaseOrderAction,
+  deleteSupplierAction,
+  deleteSupplierInvoiceAction,
   paySupplierInvoiceAction,
   receivePurchaseOrderAction,
   receivePurchaseOrderPartialAction,
+  updateSupplierAction,
+  updateSupplierInvoiceAction,
 } from "@/app/procurement-actions";
+import { ActionButton, EditModalButton } from "@/components/edit-modal";
 import { SmartGrid, type SmartGridColumn } from "@/components/smart-grid";
 import { StatusBadge } from "@/components/status-badge";
 import { InlineActionButton } from "@/components/wallet-inline-actions";
@@ -782,13 +789,28 @@ export function ProcurementWorkspace({
             </span>
           )}
           rowActions={(r) => {
-            if (!canReceive || r.status === "RECEIVED" || r.status === "CLOSED") return null;
+            const canRecv = canReceive && r.status !== "RECEIVED" && r.status !== "CLOSED";
+            const canDel = canCreatePo && (r.status === "DRAFT" || r.status === "SENT");
+            if (!canRecv && !canDel) return null;
             return (
-              <InlineActionButton
-                action={receivePurchaseOrderAction}
-                fields={{ poId: r.id, warehouseId: poWarehouseId }}
-                label="Nhập kho đủ"
-              />
+              <>
+                {canRecv && (
+                  <InlineActionButton
+                    action={receivePurchaseOrderAction}
+                    fields={{ poId: r.id, warehouseId: poWarehouseId }}
+                    label="Nhập kho đủ"
+                  />
+                )}
+                {canDel && (
+                  <ActionButton
+                    action={deletePurchaseOrderAction}
+                    fields={{ id: r.id }}
+                    label="Xoá"
+                    confirmText={`Xoá PO ${r.poNo}? Chỉ xoá được PO chưa nhập kho và chưa có hóa đơn.`}
+                    className="rounded-full border border-rose-200 bg-white px-2 py-0.5 text-[11px] font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                  />
+                )}
+              </>
             );
           }}
           renderDrawerTitle={(r) => (
@@ -883,13 +905,35 @@ export function ProcurementWorkspace({
             );
           }}
           rowActions={(r) => {
-            if (!canPayInvoice || r.outstanding <= 0.009) return null;
+            const canPay = canPayInvoice && r.outstanding > 0.009;
+            const canEdit = canCreateInvoice && r.paidAmount <= 0.009;
+            if (!canPay && !canEdit) return null;
             return (
-              <InlineActionButton
-                action={paySupplierInvoiceAction}
-                fields={{ invoiceId: r.id, amount: String(r.outstanding) }}
-                label="Thanh toán đủ"
-              />
+              <>
+                {canPay && (
+                  <InlineActionButton
+                    action={paySupplierInvoiceAction}
+                    fields={{ invoiceId: r.id, amount: String(r.outstanding) }}
+                    label="Thanh toán đủ"
+                  />
+                )}
+                {canEdit && (
+                  <EditModalButton
+                    title={`Sửa hóa đơn NCC ${r.invoiceNo}`}
+                    description={`${r.supplierName}${r.poNo ? ` · PO ${r.poNo}` : ""}`}
+                    action={updateSupplierInvoiceAction}
+                    hiddenFields={{ id: r.id }}
+                    fields={[
+                      { name: "invoiceNo", label: "Số hóa đơn *", defaultValue: r.invoiceNo, required: true },
+                      { name: "amount", label: "Giá trị hóa đơn (VNĐ) *", type: "number", min: 0, defaultValue: r.amount, required: true },
+                      { name: "dueDate", label: "Hạn thanh toán", type: "date", defaultValue: r.dueDate ? r.dueDate.slice(0, 10) : "" },
+                      { name: "notes", label: "Ghi chú", type: "textarea", defaultValue: r.notes ?? "", fullWidth: true },
+                    ]}
+                    deleteAction={canPayInvoice ? deleteSupplierInvoiceAction : undefined}
+                    deleteConfirmText={`Xoá hóa đơn NCC ${r.invoiceNo} (${formatVnd(r.amount)})?`}
+                  />
+                )}
+              </>
             );
           }}
           renderDrawerTitle={(r) => (
@@ -954,6 +998,20 @@ export function ProcurementWorkspace({
           exportFileName="ERPIRR-Yeu-cau-vat-tu-MR"
           viewModule="PROCUREMENT_MR"
           emptyText="Chưa có yêu cầu vật tư."
+          rowActions={
+            canCreateMr
+              ? (r) =>
+                  r.poNos.length === 0 ? (
+                    <ActionButton
+                      action={deleteMaterialRequestAction}
+                      fields={{ id: r.id }}
+                      label="Xoá"
+                      confirmText={`Xoá yêu cầu vật tư ${r.mrNo}?`}
+                      className="rounded-full border border-rose-200 bg-white px-2 py-0.5 text-[11px] font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                    />
+                  ) : null
+              : undefined
+          }
           footerSummary={(filtered) => (
             <span>
               {filtered.length} yêu cầu · Vượt định mức BOQ:{" "}
@@ -1012,7 +1070,25 @@ export function ProcurementWorkspace({
         <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {suppliers.map((s) => (
             <div key={s.id} className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs">
-              <p className="font-mono text-[11px] font-bold text-emerald-700">{s.code}</p>
+              <div className="flex items-start justify-between gap-2">
+                <p className="font-mono text-[11px] font-bold text-emerald-700">{s.code}</p>
+                {canManageSupplier && (
+                  <EditModalButton
+                    title={`Sửa nhà cung cấp ${s.code}`}
+                    action={updateSupplierAction}
+                    hiddenFields={{ id: s.id }}
+                    fields={[
+                      { name: "name", label: "Tên nhà cung cấp *", defaultValue: s.name, required: true, fullWidth: true },
+                      { name: "brandSpecialty", label: "Thương hiệu / Chuyên ngành", defaultValue: s.brandSpecialty ?? "" },
+                      { name: "phone", label: "Số điện thoại", defaultValue: s.phone ?? "" },
+                      { name: "paymentTerms", label: "Điều khoản thanh toán", defaultValue: s.paymentTerms ?? "", fullWidth: true },
+                      { name: "leadTimeDays", label: "Thời gian giao hàng TB (ngày)", type: "number", min: 0, max: 365, defaultValue: s.leadTimeDays },
+                    ]}
+                    deleteAction={deleteSupplierAction}
+                    deleteConfirmText={`Xoá nhà cung cấp ${s.code} — ${s.name}?`}
+                  />
+                )}
+              </div>
               <p className="font-semibold text-slate-900">{s.name}</p>
               <p className="mt-0.5 text-slate-500">
                 {s.brandSpecialty || "—"} · {s.phone || "Chưa có SĐT"}

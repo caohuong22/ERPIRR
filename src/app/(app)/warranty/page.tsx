@@ -10,6 +10,8 @@ export default async function WarrantyPage() {
   if (!session) redirect("/login");
   const { projects, contracts, warranties, tickets } = await getWarrantyWorkspace();
   const canManage = ["DIRECTOR", "PM_SITE", "OM_TECH", "DESIGN"].includes(session.user.role);
+  const canManageWarranty = ["DIRECTOR", "PM_SITE"].includes(session.user.role);
+  const canDeleteTicket = session.user.role === "DIRECTOR";
 
   const warrantyRows: WarrantyRow[] = warranties.map((w) => ({
     id: w.id,
@@ -55,6 +57,8 @@ export default async function WarrantyPage() {
         warranties={warrantyRows}
         tickets={ticketRows}
         canManage={canManage}
+        canManageWarranty={canManageWarranty}
+        canDeleteTicket={canDeleteTicket}
       />
     </div>
   );

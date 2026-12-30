@@ -5,40 +5,59 @@ import {
   QaqcFormsGrid,
   type QaqcGridRow,
 } from "@/components/qaqc-grid";
+import { getSession } from "@/lib/auth";
 import { getQaqcWorkspace } from "@/lib/queries/erp-queries";
 
 export const dynamic = "force-dynamic";
 
 export default async function QaqcPage() {
-  const { forms, projects, zones } = await getQaqcWorkspace();
+  const [{ forms, projects, zones }, session] = await Promise.all([
+    getQaqcWorkspace(),
+    getSession(),
+  ]);
+  const role = session?.user.role ?? "";
+  const canEdit = role === "DIRECTOR" || role === "PM_SITE" || role === "DESIGN";
 
   const rows: QaqcGridRow[] = forms.map((f) => {
     let payloadEntries: QaqcGridRow["payloadEntries"] = [];
+    let parsedPayload: Record<string, unknown> = {};
     if (f.formPayloadJson) {
       try {
-        const parsed = JSON.parse(f.formPayloadJson) as Record<string, unknown>;
-        payloadEntries = Object.entries(parsed).map(([key, value]) => ({
+        parsedPayload = JSON.parse(f.formPayloadJson) as Record<string, unknown>;
+        payloadEntries = Object.entries(parsedPayload).map(([key, value]) => ({
           key,
           label: QAQC_PAYLOAD_LABELS[key] ?? key,
           value: typeof value === "object" && value !== null ? JSON.stringify(value) : String(value),
         }));
       } catch {
         payloadEntries = [];
+        parsedPayload = {};
       }
     }
+    const num = (v: unknown) => (typeof v === "number" ? v : null);
+    const str = (v: unknown) => (typeof v === "string" ? v : null);
     return {
       id: f.id,
       formNo: f.formNo,
       formType: f.formType,
       title: f.title,
+      projectId: f.projectId,
       projectCode: f.project.code,
       projectName: f.project.name,
+      zoneId: f.zoneId,
       zoneCode: f.zone?.zoneCode ?? null,
       status: f.status,
       createdAt: f.createdAt.toISOString(),
       signedByClientName: f.signedByClientName,
       signedAt: f.signedAt ? f.signedAt.toISOString() : null,
       payloadEntries,
+      testPressureBar: num(parsedPayload.testPressureBar),
+      durationMinutes: num(parsedPayload.durationMinutes),
+      measuredFlowM3h: num(parsedPayload.measuredFlowM3h),
+      controllerProgram: str(parsedPayload.controllerProgram),
+      zones: zones
+        .filter((z) => z.projectId === f.projectId)
+        .map((z) => ({ id: z.id, zoneCode: z.zoneCode, zoneName: z.zoneName })),
     };
   });
 
@@ -62,7 +81,7 @@ export default async function QaqcPage() {
         <h2 className="text-base font-semibold text-slate-900">
           Sổ biên bản QA/QC ({forms.length} hồ sơ)
         </h2>
-        <QaqcFormsGrid rows={rows} />
+        <QaqcFormsGrid rows={rows} canEdit={canEdit} />
       </div>
     </div>
   );

@@ -331,6 +331,144 @@ export async function createWorkItemCatalogAction(formData: FormData) {
   return { ok: true };
 }
 
+const subcontractorUpdateSchema = z.object({
+  id: z.string().trim().min(1, "Thiếu đội thi công cần sửa"),
+  name: z.string().trim().min(2, "Nhập tên đội thi công / thầu phụ"),
+  specialty: z.enum(["EXCAVATION", "PIPING", "ELECTRICAL_PUMP"]),
+  phone: z.string().trim().optional(),
+  bankAccount: z.string().trim().optional(),
+});
+
+export async function updateSubcontractorAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "PM_SITE"]);
+  if (!user) return { ok: false, error: ACCESS_DENIED_MESSAGE };
+  const parsed = subcontractorUpdateSchema.safeParse({
+    id: formData.get("id"),
+    name: formData.get("name"),
+    specialty: formData.get("specialty"),
+    phone: formData.get("phone") || undefined,
+    bankAccount: formData.get("bankAccount") || undefined,
+  });
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Dữ liệu đội thi công không hợp lệ" };
+  }
+  const d = parsed.data;
+  const existing = await prisma.subcontractor.findUnique({ where: { id: d.id } });
+  if (!existing) return { ok: false, error: "Không tìm thấy đội thi công" };
+  await prisma.subcontractor.update({
+    where: { id: existing.id },
+    data: {
+      name: d.name,
+      specialty: d.specialty,
+      phone: d.phone || null,
+      bankAccount: d.bankAccount || null,
+    },
+  });
+  await writeAudit({
+    actor: user,
+    action: "SUBCONTRACTOR_UPDATED",
+    entityType: "SUBCONTRACTOR",
+    entityId: existing.id,
+    summary: `${user.name} cập nhật thầu phụ ${existing.code} — ${d.name} (${d.specialty})`,
+    metadata: { code: existing.code, before: { name: existing.name, specialty: existing.specialty, phone: existing.phone }, after: { name: d.name, specialty: d.specialty, phone: d.phone } },
+  });
+  revalidateAllWorkforcePaths();
+  revalidatePath("/projects");
+  return { ok: true };
+}
+
+export async function deleteSubcontractorAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "PM_SITE"]);
+  if (!user) return { ok: false, error: ACCESS_DENIED_MESSAGE };
+  const id = String(formData.get("id") ?? "").trim();
+  if (!id) return { ok: false, error: "Thiếu đội thi công cần xoá" };
+  const existing = await prisma.subcontractor.findUnique({ where: { id } });
+  if (!existing) return { ok: false, error: "Không tìm thấy đội thi công" };
+  const [orders, workLogs] = await Promise.all([
+    prisma.subcontractOrder.count({ where: { subcontractorId: id } }),
+    prisma.dailyWorkLog.count({ where: { subcontractorId: id } }),
+  ]);
+  if (orders + workLogs > 0) {
+    return { ok: false, error: "Thầu phụ đã có đơn giao khoán hoặc nhật ký thi công nên không thể xoá." };
+  }
+  await prisma.subcontractor.delete({ where: { id } });
+  await writeAudit({
+    actor: user,
+    action: "SUBCONTRACTOR_DELETED",
+    entityType: "SUBCONTRACTOR",
+    entityId: id,
+    summary: `${user.name} xoá thầu phụ ${existing.code} — ${existing.name}`,
+    metadata: { code: existing.code, name: existing.name },
+  });
+  revalidateAllWorkforcePaths();
+  revalidatePath("/projects");
+  return { ok: true };
+}
+
+const workItemUpdateSchema = z.object({
+  id: z.string().trim().min(1, "Thiếu công tác cần sửa"),
+  name: z.string().trim().min(2, "Nhập tên công tác"),
+  uom: z.string().trim().min(1, "Nhập đơn vị tính"),
+  defaultPieceRate: z.coerce.number().min(0, "Đơn giá khoán không được âm").default(0),
+  normManHours: z.coerce.number().min(0, "Định mức giờ công không được âm").default(0),
+});
+
+export async function updateWorkItemCatalogAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "DESIGN", "PM_SITE"]);
+  if (!user) return { ok: false, error: ACCESS_DENIED_MESSAGE };
+  const parsed = workItemUpdateSchema.safeParse({
+    id: formData.get("id"),
+    name: formData.get("name"),
+    uom: formData.get("uom"),
+    defaultPieceRate: formData.get("defaultPieceRate") ?? 0,
+    normManHours: formData.get("normManHours") ?? 0,
+  });
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Dữ liệu công tác không hợp lệ" };
+  }
+  const d = parsed.data;
+  const existing = await prisma.workItemCatalog.findUnique({ where: { id: d.id } });
+  if (!existing) return { ok: false, error: "Không tìm thấy công tác" };
+  await prisma.workItemCatalog.update({
+    where: { id: existing.id },
+    data: { name: d.name, uom: d.uom, defaultPieceRate: d.defaultPieceRate, normManHours: d.normManHours },
+  });
+  await writeAudit({
+    actor: user,
+    action: "WORK_ITEM_UPDATED",
+    entityType: "WORK_ITEM_CATALOG",
+    entityId: existing.id,
+    summary: `${user.name} cập nhật công tác ${existing.code} — ${d.name} (${Math.round(d.defaultPieceRate).toLocaleString("vi-VN")} đ/${d.uom})`,
+    metadata: { code: existing.code, before: { name: existing.name, uom: existing.uom, defaultPieceRate: existing.defaultPieceRate }, after: { name: d.name, uom: d.uom, defaultPieceRate: d.defaultPieceRate } },
+  });
+  revalidateAllWorkforcePaths();
+  return { ok: true };
+}
+
+export async function deleteWorkItemCatalogAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "DESIGN", "PM_SITE"]);
+  if (!user) return { ok: false, error: ACCESS_DENIED_MESSAGE };
+  const id = String(formData.get("id") ?? "").trim();
+  if (!id) return { ok: false, error: "Thiếu công tác cần xoá" };
+  const existing = await prisma.workItemCatalog.findUnique({ where: { id } });
+  if (!existing) return { ok: false, error: "Không tìm thấy công tác" };
+  const logs = await prisma.dailyWorkLog.count({ where: { workItemId: id } });
+  if (logs > 0) {
+    return { ok: false, error: "Công tác đã được dùng trong nhật ký thi công nên không thể xoá." };
+  }
+  await prisma.workItemCatalog.delete({ where: { id } });
+  await writeAudit({
+    actor: user,
+    action: "WORK_ITEM_DELETED",
+    entityType: "WORK_ITEM_CATALOG",
+    entityId: id,
+    summary: `${user.name} xoá công tác ${existing.code} — ${existing.name}`,
+    metadata: { code: existing.code, name: existing.name },
+  });
+  revalidateAllWorkforcePaths();
+  return { ok: true };
+}
+
 const customerSchema = z.object({
   name: z.string().trim().min(2, "Nhập tên khách hàng / chủ đầu tư"),
   customerType: z.enum(["INDIVIDUAL", "CONTRACTOR", "FARM", "DEALER"]),

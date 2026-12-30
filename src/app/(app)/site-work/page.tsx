@@ -1,4 +1,5 @@
-import { approveDailySiteReportAction } from "@/app/actions";
+import { approveDailySiteReportAction, deleteDailySiteReportAction } from "@/app/actions";
+import { ActionButton } from "@/components/edit-modal";
 import { DsrForm } from "@/components/dsr-form";
 import { PayrollLockControls } from "@/components/payroll-lock-controls";
 import { StatusBadge } from "@/components/status-badge";
@@ -177,6 +178,15 @@ export default async function SiteWorkPage() {
                         action={approveDailySiteReportAction}
                         fields={{ dsrId: dsr.id }}
                         label="Duyệt DSR"
+                      />
+                    )}
+                    {(role === "DIRECTOR" || (role === "PM_SITE" && dsr.status !== "APPROVED")) && (
+                      <ActionButton
+                        action={deleteDailySiteReportAction}
+                        fields={{ dsrId: dsr.id }}
+                        label="Xoá DSR"
+                        confirmText={`Xoá nhật ký ${dsr.reportNo}? Hệ thống sẽ hoàn tác tiến độ WBS, xoá chấm công & chi phí hiện trường liên quan.`}
+                        className="rounded-full border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50"
                       />
                     )}
                   </div>

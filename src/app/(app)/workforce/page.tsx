@@ -1,14 +1,26 @@
+import { deleteSubcontractorAction, deleteWorkItemCatalogAction, updateSubcontractorAction, updateWorkItemCatalogAction } from "@/app/workforce-actions";
+import { EditModalButton } from "@/components/edit-modal";
 import { StatusBadge } from "@/components/status-badge";
 import { WorkersGrid, type WorkerGridRow } from "@/components/workforce-grid";
 import { WorkforceForms } from "@/components/workforce-forms";
+import { getSession } from "@/lib/auth";
 import { formatDateVi, formatVnd } from "@/lib/format";
 import { getWorkforceWorkspace } from "@/lib/queries/erp-queries";
 
 export const dynamic = "force-dynamic";
 
+const SPECIALTY_LABELS: Record<string, string> = {
+  EXCAVATION: "Đào rãnh / San nền",
+  PIPING: "Lắp đặt đường ống",
+  ELECTRICAL_PUMP: "Điện & Trạm bơm",
+};
+
 export default async function WorkforcePage() {
-  const { workers, subcontractors, workItems, settlements, projects } =
-    await getWorkforceWorkspace();
+  const [{ workers, subcontractors, workItems, settlements, projects }, session] =
+    await Promise.all([getWorkforceWorkspace(), getSession()]);
+  const role = session?.user.role ?? "";
+  const canEditSub = role === "DIRECTOR" || role === "PM_SITE";
+  const canEditWorkItem = role === "DIRECTOR" || role === "DESIGN" || role === "PM_SITE";
 
   const workerRows: WorkerGridRow[] = workers.map((w) => ({
     id: w.id,
@@ -83,12 +95,40 @@ export default async function WorkforcePage() {
                 key={sub.id}
                 className="rounded-lg border border-slate-200 bg-slate-50 p-3"
               >
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-bold text-slate-900">
                     {sub.code} — {sub.name}
                   </span>
-                  <span className="rounded bg-slate-200 px-2 py-0.5 font-semibold text-slate-700">
-                    {sub.specialty}
+                  <span className="flex items-center gap-1.5">
+                    <span className="rounded bg-slate-200 px-2 py-0.5 font-semibold text-slate-700">
+                      {SPECIALTY_LABELS[sub.specialty] ?? sub.specialty}
+                    </span>
+                    {canEditSub && (
+                      <EditModalButton
+                        title={`Sửa thầu phụ ${sub.code}`}
+                        action={updateSubcontractorAction}
+                        hiddenFields={{ id: sub.id }}
+                        fields={[
+                          { name: "name", label: "Tên đội thi công / thầu phụ *", defaultValue: sub.name, required: true, fullWidth: true },
+                          {
+                            name: "specialty",
+                            label: "Chuyên môn *",
+                            type: "select",
+                            options: [
+                              { value: "EXCAVATION", label: "Đào rãnh / San nền" },
+                              { value: "PIPING", label: "Lắp đặt đường ống" },
+                              { value: "ELECTRICAL_PUMP", label: "Điện & Trạm bơm" },
+                            ],
+                            defaultValue: sub.specialty,
+                            required: true,
+                          },
+                          { name: "phone", label: "Số điện thoại", defaultValue: sub.phone ?? "" },
+                          { name: "bankAccount", label: "Số tài khoản", defaultValue: sub.bankAccount ?? "" },
+                        ]}
+                        deleteAction={deleteSubcontractorAction}
+                        deleteConfirmText={`Xoá thầu phụ ${sub.code} — ${sub.name}?`}
+                      />
+                    )}
                   </span>
                 </div>
                 <div className="mt-1 text-slate-500">
@@ -156,9 +196,26 @@ export default async function WorkforcePage() {
               key={wi.id}
               className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs"
             >
-              <span className="font-mono font-bold text-emerald-700">
-                {wi.code}
-              </span>
+              <div className="flex items-start justify-between gap-1">
+                <span className="font-mono font-bold text-emerald-700">
+                  {wi.code}
+                </span>
+                {canEditWorkItem && (
+                  <EditModalButton
+                    title={`Sửa công tác ${wi.code}`}
+                    action={updateWorkItemCatalogAction}
+                    hiddenFields={{ id: wi.id }}
+                    fields={[
+                      { name: "name", label: "Tên công tác *", defaultValue: wi.name, required: true, fullWidth: true },
+                      { name: "uom", label: "Đơn vị tính *", defaultValue: wi.uom, required: true },
+                      { name: "defaultPieceRate", label: "Đơn giá khoán (VNĐ) *", type: "number", min: 0, defaultValue: wi.defaultPieceRate, required: true },
+                      { name: "normManHours", label: "Định mức giờ công", type: "number", min: 0, defaultValue: wi.normManHours, fullWidth: true },
+                    ]}
+                    deleteAction={deleteWorkItemCatalogAction}
+                    deleteConfirmText={`Xoá công tác ${wi.code} — ${wi.name}?`}
+                  />
+                )}
+              </div>
               <p className="mt-1 font-semibold text-slate-900">{wi.name}</p>
               <p className="mt-1 text-slate-500">
                 ĐVT: {wi.uom} • Khoán chuẩn:{" "}
