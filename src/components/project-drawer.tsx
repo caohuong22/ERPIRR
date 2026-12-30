@@ -1,11 +1,12 @@
 "use client";
 
-import { type FormEvent, useEffect, useState, useTransition } from "react";
+import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import {
   ExternalLink,
   FileText,
   MapPin,
+  Pencil,
   Send,
   UserPlus,
   Wallet,
@@ -684,17 +685,67 @@ function MembersTab({
   const [userId, setUserId] = useState("");
   const [roleInProject, setRoleInProject] = useState("MEMBER");
   const [note, setNote] = useState("");
+  const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const formCardRef = useRef<HTMLDivElement | null>(null);
+
+  const editingMember = editingUserId
+    ? members.find((m) => m.userId === editingUserId) ?? null
+    : null;
+  const selectedExisting = userId ? members.find((m) => m.userId === userId) ?? null : null;
+
+  function resetForm() {
+    setUserId("");
+    setRoleInProject("MEMBER");
+    setNote("");
+    setEditingUserId(null);
+  }
+
+  function handleUserSelect(nextUserId: string) {
+    setError(null);
+    setNotice(null);
+    setUserId(nextUserId);
+    const existing = nextUserId ? members.find((m) => m.userId === nextUserId) : null;
+    if (existing) {
+      // Chọn người đã có trong dự án → nạp sẵn vai trò & ghi chú để sửa
+      setRoleInProject(existing.roleInProject);
+      setNote(existing.note ?? "");
+      setEditingUserId(existing.userId);
+    } else {
+      setEditingUserId(null);
+      if (!nextUserId) {
+        setRoleInProject("MEMBER");
+        setNote("");
+      }
+    }
+  }
+
+  function startEdit(member: ProjectDrawerData["members"][number]) {
+    setError(null);
+    setNotice(null);
+    setUserId(member.userId);
+    setRoleInProject(member.roleInProject);
+    setNote(member.note ?? "");
+    setEditingUserId(member.userId);
+    formCardRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    formRef.current?.querySelector<HTMLSelectElement>("select")?.focus();
+  }
 
   function handleAssign(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    setNotice(null);
     if (!userId) {
       setError("Chọn thành viên cần phân công");
       return;
     }
+    const targetName =
+      users.find((u) => u.id === userId)?.name ?? selectedExisting?.userName ?? "thành viên";
+    const wasEditing = !!selectedExisting;
     const fd = new FormData();
     fd.set("projectId", projectId);
     fd.set("userId", userId);
@@ -706,22 +757,31 @@ function MembersTab({
         setError(res.error ?? "Không phân công được");
         return;
       }
-      setNote("");
+      resetForm();
+      setNotice(
+        wasEditing
+          ? `Đã cập nhật phân công của ${targetName}.`
+          : `Đã phân công ${targetName} vào dự án.`
+      );
       onReload();
     });
   }
 
-  function handleRemove(memberId: string) {
+  function handleRemove(member: ProjectDrawerData["members"][number]) {
+    if (!window.confirm(`Gỡ ${member.userName} khỏi dự án?`)) return;
     setError(null);
-    setRemovingId(memberId);
+    setNotice(null);
+    setRemovingId(member.id);
     const fd = new FormData();
-    fd.set("memberId", memberId);
+    fd.set("memberId", member.id);
     void removeProjectMemberAction(fd).then((res) => {
       setRemovingId(null);
       if (!res.ok) {
         setError(res.error ?? "Không gỡ được phân công");
         return;
       }
+      if (editingUserId === member.userId) resetForm();
+      setNotice(`Đã gỡ ${member.userName} khỏi dự án.`);
       onReload();
     });
   }
@@ -729,60 +789,100 @@ function MembersTab({
   return (
     <div className="space-y-4">
       {canManage ? (
-        <form
-          onSubmit={handleAssign}
-          className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/60 p-3"
-        >
-          <p className="text-xs font-semibold text-slate-700">Phân công kỹ sư / thành viên vào dự án</p>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <select
-              value={userId}
-              onChange={(event) => setUserId(event.target.value)}
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-700 outline-none focus:border-emerald-500"
-              aria-label="Chọn thành viên"
-            >
-              <option value="">— Chọn người —</option>
-              {users.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.name} ({u.email})
-                </option>
-              ))}
-            </select>
-            <select
-              value={roleInProject}
-              onChange={(event) => setRoleInProject(event.target.value)}
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-700 outline-none focus:border-emerald-500"
-              aria-label="Vai trò trong dự án"
-            >
-              {PROJECT_ROLE_OPTIONS.map((role) => (
-                <option key={role} value={role}>
-                  {PROJECT_ROLE_LABELS[role] ?? role}
-                </option>
-              ))}
-            </select>
-          </div>
-          <input
-            value={note}
-            onChange={(event) => setNote(event.target.value)}
-            maxLength={300}
-            placeholder="Ghi chú phân công (tùy chọn)"
-            className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-700 outline-none focus:border-emerald-500"
-          />
-          <div className="flex items-center justify-end">
-            <button
-              type="submit"
-              disabled={pending}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-            >
-              <UserPlus className="h-3.5 w-3.5" />
-              {pending ? "Đang lưu..." : "Phân công / cập nhật"}
-            </button>
-          </div>
-          {error && <p className="text-xs font-medium text-rose-600">{error}</p>}
-        </form>
+        <div ref={formCardRef}>
+          <form
+            ref={formRef}
+            onSubmit={handleAssign}
+            className={`space-y-2.5 rounded-xl border p-3 ${
+              editingUserId
+                ? "border-emerald-300 bg-emerald-50/40"
+                : "border-slate-200 bg-slate-50/60"
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-700">
+                {editingMember
+                  ? `Sửa phân công: ${editingMember.userName}`
+                  : "Phân công kỹ sư / thành viên vào dự án"}
+              </p>
+              {editingUserId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetForm();
+                    setError(null);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                >
+                  <X className="h-3 w-3" />
+                  Hủy sửa
+                </button>
+              )}
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <select
+                value={userId}
+                onChange={(event) => handleUserSelect(event.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-700 outline-none focus:border-emerald-500"
+                aria-label="Chọn thành viên"
+              >
+                <option value="">— Chọn người —</option>
+                {users.map((u) => {
+                  const assigned = members.some((m) => m.userId === u.id);
+                  return (
+                    <option key={u.id} value={u.id}>
+                      {u.name} ({u.email}){assigned ? " ✓ đã phân công" : ""}
+                    </option>
+                  );
+                })}
+              </select>
+              <select
+                value={roleInProject}
+                onChange={(event) => setRoleInProject(event.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-700 outline-none focus:border-emerald-500"
+                aria-label="Vai trò trong dự án"
+              >
+                {PROJECT_ROLE_OPTIONS.map((role) => (
+                  <option key={role} value={role}>
+                    {PROJECT_ROLE_LABELS[role] ?? role}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <input
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+              maxLength={300}
+              placeholder="Ghi chú phân công (tùy chọn)"
+              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-700 outline-none focus:border-emerald-500"
+            />
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-slate-500">
+                {selectedExisting
+                  ? "Người này đã có trong dự án — bấm Lưu để cập nhật vai trò / ghi chú."
+                  : "Chọn người, vai trò rồi bấm Phân công để thêm vào dự án."}
+              </span>
+              <button
+                type="submit"
+                disabled={pending}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                {pending ? "Đang lưu..." : selectedExisting ? "Lưu cập nhật" : "Phân công"}
+              </button>
+            </div>
+            {error && <p className="text-xs font-medium text-rose-600">{error}</p>}
+          </form>
+        </div>
       ) : (
         <p className="rounded-xl border border-dashed border-slate-200 p-3 text-xs text-slate-500">
           Chỉ Giám đốc hoặc Chỉ huy trưởng (PM_SITE) được phân công thành viên vào dự án.
+        </p>
+      )}
+
+      {notice && (
+        <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">
+          {notice}
         </p>
       )}
 
@@ -792,40 +892,55 @@ function MembersTab({
         </p>
       ) : (
         <ul className="space-y-2">
-          {members.map((m) => (
-            <li
-              key={m.id}
-              className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2 text-xs"
-            >
-              <div className="min-w-0">
-                <p className="font-semibold text-slate-800">
-                  {m.userName}
-                  {m.userId === viewer.id && (
-                    <span className="ml-1.5 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
-                      Bạn
-                    </span>
+          {members.map((m) => {
+            const isEditing = editingUserId === m.userId;
+            return (
+              <li
+                key={m.id}
+                className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2 text-xs ${
+                  isEditing ? "border-emerald-400 bg-emerald-50/50" : "border-slate-200"
+                }`}
+              >
+                <div className="min-w-0">
+                  <p className="font-semibold text-slate-800">
+                    {m.userName}
+                    {m.userId === viewer.id && (
+                      <span className="ml-1.5 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+                        Bạn
+                      </span>
+                    )}
+                  </p>
+                  <p className="mt-0.5 truncate text-[11px] text-slate-500">{m.email}</p>
+                  {m.note && <p className="mt-0.5 text-[11px] text-slate-500">Ghi chú: {m.note}</p>}
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                    {PROJECT_ROLE_LABELS[m.roleInProject] ?? m.roleInProject}
+                  </span>
+                  {canManage && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => startEdit(m)}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                      >
+                        <Pencil className="h-3 w-3" />
+                        Sửa
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemove(m)}
+                        disabled={removingId === m.id}
+                        className="rounded-md border border-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-500 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
+                      >
+                        {removingId === m.id ? "..." : "Gỡ"}
+                      </button>
+                    </>
                   )}
-                </p>
-                <p className="mt-0.5 truncate text-[11px] text-slate-500">{m.email}</p>
-                {m.note && <p className="mt-0.5 text-[11px] text-slate-500">Ghi chú: {m.note}</p>}
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700">
-                  {PROJECT_ROLE_LABELS[m.roleInProject] ?? m.roleInProject}
-                </span>
-                {canManage && (
-                  <button
-                    type="button"
-                    onClick={() => handleRemove(m.id)}
-                    disabled={removingId === m.id}
-                    className="rounded-md border border-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-500 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
-                  >
-                    {removingId === m.id ? "..." : "Gỡ"}
-                  </button>
-                )}
-              </div>
-            </li>
-          ))}
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
       {!canManage && error && <p className="text-xs font-medium text-rose-600">{error}</p>}
