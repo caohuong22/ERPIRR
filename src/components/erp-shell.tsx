@@ -13,13 +13,19 @@ import {
   Menu,
   PackageCheck,
   Users,
+  UserCog,
   Wallet,
   X,
 } from "lucide-react";
 import { logoutAction } from "@/app/auth-actions";
 import { ROLE_LABELS } from "@/lib/roles";
 
-const NAV_ITEMS = [
+const NAV_ITEMS: Array<{
+  href: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+  directorOnly?: boolean;
+}> = [
   { href: "/", label: "Tổng quan & P&L", icon: LayoutDashboard },
   { href: "/projects", label: "Dự án, BOQ & Hợp đồng", icon: FolderKanban },
   { href: "/site-work", label: "Thi công Hàng ngày (DSR)", icon: HardHat },
@@ -29,6 +35,7 @@ const NAV_ITEMS = [
   { href: "/wallet", label: "Ví tạm ứng Kỹ sư", icon: Wallet },
   { href: "/qaqc", label: "Form QA/QC MEPF", icon: ClipboardCheck },
   { href: "/warranty", label: "Bảo hành & Dịch vụ O&M", icon: ClipboardCheck },
+  { href: "/staff", label: "Nhân viên & Tài khoản", icon: UserCog, directorOnly: true },
 ];
 
 interface ErpShellProps {
@@ -63,7 +70,7 @@ export function ErpShell({ user, children }: ErpShellProps) {
 
   const NavLinks = () => (
     <nav className="flex flex-1 flex-col gap-1 overflow-y-auto px-3 py-4">
-      {NAV_ITEMS.map((item) => {
+      {NAV_ITEMS.filter((item) => !item.directorOnly || user.role === "DIRECTOR").map((item) => {
         const Icon = item.icon;
         const active = isActive(item.href);
         return (

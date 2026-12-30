@@ -805,6 +805,15 @@ function MembersTab({
                   ? `Sửa phân công: ${editingMember.userName}`
                   : "Phân công kỹ sư / thành viên vào dự án"}
               </p>
+              <div className="flex items-center gap-2">
+              {viewer.role === "DIRECTOR" && (
+                <Link
+                  href="/staff"
+                  className="text-[11px] font-medium text-emerald-700 hover:underline"
+                >
+                  Quản lý nhân viên →
+                </Link>
+              )}
               {editingUserId && (
                 <button
                   type="button"
@@ -818,6 +827,7 @@ function MembersTab({
                   Hủy sửa
                 </button>
               )}
+              </div>
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
               <select
