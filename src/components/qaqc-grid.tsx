@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { deleteQaqcFormAction, updateQaqcFormAction } from "@/app/qaqc-actions";
-import { EditModalButton, type ModalField } from "@/components/edit-modal";
+import { approveQaqcFormAction, deleteQaqcFormAction, updateQaqcFormAction } from "@/app/qaqc-actions";
+import { collectIpcPaymentAction, createIpcFromQaqcAction } from "@/app/ipc-actions";
+import { ActionButton, EditModalButton, type ModalField } from "@/components/edit-modal";
 import { SmartGrid, type SmartGridColumn } from "@/components/smart-grid";
 import { StatusBadge } from "@/components/status-badge";
 
@@ -62,6 +63,10 @@ export interface QaqcGridRow {
   asBuiltDocs: string | null;
   omGuide: string | null;
   zones: Array<{ id: string; zoneCode: string; zoneName: string }>;
+  attachments?: string[];
+  ipcId?: string | null;
+  ipcNo?: string | null;
+  ipcStatus?: string | null;
 }
 
 function formatDateVN(iso: string | null): string {
@@ -148,7 +153,17 @@ function editFields(r: QaqcGridRow): ModalField[] {
   return fields;
 }
 
-export function QaqcFormsGrid({ rows, canEdit = false }: { rows: QaqcGridRow[]; canEdit?: boolean }) {
+export function QaqcFormsGrid({
+  rows,
+  canEdit = false,
+  canApprove = false,
+  canCreateIpc = false,
+}: {
+  rows: QaqcGridRow[];
+  canEdit?: boolean;
+  canApprove?: boolean;
+  canCreateIpc?: boolean;
+}) {
   const typeOptions = Array.from(new Set(rows.map((r) => r.formType))).map((type) => ({
     value: type,
     label: QAQC_TYPE_LABELS[type] ?? type,
@@ -278,17 +293,60 @@ export function QaqcFormsGrid({ rows, canEdit = false }: { rows: QaqcGridRow[]; 
       viewModule="QAQC"
       emptyText="Chưa có biên bản QA/QC phù hợp."
       rowActions={
-        canEdit
+        canEdit || canApprove || canCreateIpc
           ? (r) => (
-              <EditModalButton
-                title={`Sửa biên bản ${r.formNo}`}
-                description={`${QAQC_TYPE_LABELS[r.formType] ?? r.formType} · ${r.projectCode}`}
-                action={updateQaqcFormAction}
-                hiddenFields={{ id: r.id }}
-                fields={editFields(r)}
-                deleteAction={deleteQaqcFormAction}
-                deleteConfirmText={`Xoá biên bản ${r.formNo} — ${r.title}?`}
-              />
+              <div className="flex flex-wrap items-center gap-1.5">
+                {canEdit && (
+                  <EditModalButton
+                    title={`Sửa biên bản ${r.formNo}`}
+                    description={`${QAQC_TYPE_LABELS[r.formType] ?? r.formType} · ${r.projectCode}`}
+                    action={updateQaqcFormAction}
+                    hiddenFields={{ id: r.id }}
+                    fields={editFields(r)}
+                    deleteAction={deleteQaqcFormAction}
+                    deleteConfirmText={`Xoá biên bản ${r.formNo} — ${r.title}?`}
+                  />
+                )}
+                {canApprove && r.status === "SUBMITTED" && (
+                  <ActionButton
+                    action={approveQaqcFormAction}
+                    fields={{ id: r.id }}
+                    label="Duyệt"
+                    confirmText={
+                      r.formType === "HANDOVER"
+                        ? `Duyệt biên bản bàn giao ${r.formNo}? Hệ thống sẽ TỰ ĐỘNG sinh hồ sơ bảo hành cho hợp đồng dự án.`
+                        : `Duyệt biên bản ${r.formNo}?`
+                    }
+                    className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
+                  />
+                )}
+                {canCreateIpc && r.status === "APPROVED" && !r.ipcNo && (
+                  <EditModalButton
+                    title={`Lập IPC từ biên bản ${r.formNo}`}
+                    description="Giá trị nghiệm thu sẽ trừ tiền giữ lại bảo hành theo hợp đồng để lập AR."
+                    action={createIpcFromQaqcAction}
+                    hiddenFields={{ qaqcFormId: r.id }}
+                    fields={[
+                      { name: "grossAmount", label: "Giá trị nghiệm thu (VNĐ) *", type: "number", min: 1, required: true, fullWidth: true },
+                      { name: "dueDate", label: "Hạn thanh toán", type: "date", fullWidth: true },
+                      { name: "notes", label: "Ghi chú", type: "textarea", fullWidth: true },
+                    ]}
+                    triggerLabel="Lập IPC"
+                    triggerClassName="rounded-md border border-sky-200 bg-sky-50 px-2 py-1 text-[11px] font-semibold text-sky-700 hover:bg-sky-100"
+                    submitLabel="Tạo IPC"
+                    showIcon={false}
+                  />
+                )}
+                {canCreateIpc && r.ipcNo && r.ipcStatus !== "PAID" && (
+                  <ActionButton
+                    action={collectIpcPaymentAction}
+                    fields={{ ipcId: r.ipcId ?? "" }}
+                    label="Thu IPC"
+                    confirmText={`Thu tiền IPC ${r.ipcNo}?`}
+                    className="rounded-md border border-emerald-200 bg-white px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50"
+                  />
+                )}
+              </div>
             )
           : undefined
       }
@@ -314,14 +372,21 @@ export function QaqcFormsGrid({ rows, canEdit = false }: { rows: QaqcGridRow[]; 
             {r.projectCode} — {r.projectName}
             {r.zoneCode ? ` · Zone ${r.zoneCode}` : ""}
           </p>
-          <a
-            href={`/print/qaqc/${r.id}`}
-            target="_blank"
-            rel="noreferrer"
-            className="mt-1.5 inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            In / Xuất PDF biên bản
-          </a>
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <a
+              href={`/print/qaqc/${r.id}`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              In / Xuất PDF biên bản
+            </a>
+            {r.ipcNo && (
+              <span className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-700">
+                IPC {r.ipcNo} · {r.ipcStatus === "PAID" ? "Đã thu" : "Chờ thu"}
+              </span>
+            )}
+          </div>
         </div>
       )}
       renderDrawer={(r) => (
@@ -355,6 +420,25 @@ export function QaqcFormsGrid({ rows, canEdit = false }: { rows: QaqcGridRow[]; 
             <p className="rounded-xl border border-dashed border-slate-200 p-4 text-slate-500">
               Biểu mẫu này không có thông số kỹ thuật kèm theo.
             </p>
+          )}
+          {r.attachments && r.attachments.length > 0 && (
+            <div className="rounded-xl border border-slate-200 bg-white p-3">
+              <p className="mb-1.5 font-semibold text-slate-700">Tệp đính kèm / CO-CQ / As-built ({r.attachments.length})</p>
+              <ul className="space-y-1">
+                {r.attachments.map((path, idx) => (
+                  <li key={path}>
+                    <a
+                      href={`/api/files/${path}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-sky-700 underline hover:text-sky-900"
+                    >
+                      Tệp đính kèm #{idx + 1} ({path.split("/").pop()})
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
           {canEdit && (
             <div className="flex justify-end">

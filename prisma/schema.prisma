@@ -281,6 +281,7 @@ model Item {
   stockBalances        StockBalance[]
   stockMovementLines   StockMovementLine[]
   reservations         StockReservation[]
+  serials              ItemSerial[]
   rfqLines             RfqLine[]
   createdAt            DateTime              @default(now())
   updatedAt            DateTime              @updatedAt
@@ -381,23 +382,40 @@ model Project {
   reservations       StockReservation[]
   rfqs               Rfq[]
   quotations         Quotation[]
+  workAssignments    WorkAssignment[]
+  materialReconciliations MaterialReconciliation[]
   createdAt          DateTime                 @default(now())
   updatedAt          DateTime                 @updatedAt
 }
 
 model SiteSurvey {
-  id                String   @id @default(cuid())
-  projectId         String
-  project           Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  surveyNo          String   @unique
-  surveyDate        DateTime @default(now())
-  waterSource       String   // CITY | WELL | POND | TANK
-  staticPressureBar Float    @default(0)
-  flowAvailableM3h  Float    @default(0)
-  powerSupply       String   @default("1P_220V") // 1P_220V | 3P_380V | SOLAR
-  cropOrLandscape   String?
-  notes             String?
-  createdAt         DateTime @default(now())
+  id                    String   @id @default(cuid())
+  projectId             String
+  project               Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  surveyNo              String   @unique
+  surveyDate            DateTime @default(now())
+  surveyTemplate        String   @default("LANDSCAPE") // LANDSCAPE | AGRICULTURE
+  waterSource           String   // CITY | WELL | POND | TANK
+  staticPressureBar     Float    @default(0)
+  flowAvailableM3h      Float    @default(0)
+  powerSupply           String   @default("1P_220V") // 1P_220V | 3P_380V | SOLAR
+  cropOrLandscape       String?
+  // Mẫu Cảnh quan
+  greenAreaM2           Float    @default(0)
+  hasLandscapeDrawing   Boolean  @default(false)
+  controllerLocation    String?
+  tankLocation          String?
+  aestheticRequirement  String?
+  // Mẫu Nông nghiệp
+  slopeDescription      String?
+  waterQuality          String?
+  filtrationRequirement String?
+  cropType              String?
+  rowSpacingM           Float    @default(0)
+  plantSpacingM         Float    @default(0)
+  fertigationNeed       Boolean  @default(false)
+  notes                 String?
+  createdAt             DateTime @default(now())
 }
 
 model IrrigationZone {
@@ -419,6 +437,7 @@ model IrrigationZone {
   tasks               ProjectTask[]
   dailyWorkLogs       DailyWorkLog[]
   qaqcForms           QaqcForm[]
+  assignments         WorkAssignment[]
 
   @@unique([projectId, zoneCode])
 }
@@ -664,6 +683,7 @@ model StockMovement {
   postedAt        DateTime            @default(now())
   notes           String?
   lines           StockMovementLine[]
+  serials         ItemSerial[]
 }
 
 model StockMovementLine {
@@ -714,6 +734,7 @@ model ProjectTask {
   progressPct   Float           @default(0)
   status        String          @default("NOT_STARTED") // NOT_STARTED | IN_PROGRESS | DONE
   dailyWorkLogs DailyWorkLog[]
+  assignments   WorkAssignment[]
 }
 
 model DailySiteReport {
@@ -728,6 +749,8 @@ model DailySiteReport {
   equipmentUsageJson String?
   issuesBlockers     String?
   photosJson         String?
+  photosBeforeJson   String?
+  photosAfterJson    String?
   status             String           @default("APPROVED") // DRAFT | SUBMITTED | APPROVED | REJECTED
   approvedBy         String?
   approvedAt         DateTime?
@@ -737,6 +760,27 @@ model DailySiteReport {
   timesheets         LaborTimesheet[]
   expenses           ProjectExpense[]
   createdAt          DateTime         @default(now())
+}
+
+model WorkAssignment {
+  id           String          @id @default(cuid())
+  projectId    String
+  project      Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  taskId       String?
+  task         ProjectTask?    @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  zoneId       String?
+  zone         IrrigationZone? @relation(fields: [zoneId], references: [id], onDelete: SetNull)
+  assignedTo   String
+  workDate     DateTime
+  endDate      DateTime?
+  targetQty    Float           @default(0)
+  uom          String          @default("m")
+  status       String          @default("PLANNED") // PLANNED | IN_PROGRESS | DONE | CANCELLED
+  note         String?
+  createdBy    String
+  createdAt    DateTime        @default(now())
+
+  @@index([projectId, workDate])
 }
 
 model DailyWorkLog {
@@ -873,6 +917,7 @@ model QaqcForm {
   title              String
   status             String          @default("DRAFT") // DRAFT | SUBMITTED | APPROVED | REJECTED_REWORK
   formPayloadJson    String?
+  attachmentsJson    String?
   signedByClientName String?
   signedAt           DateTime?
   createdAt          DateTime        @default(now())
@@ -891,6 +936,7 @@ model InvoiceIpc {
   contract              Contract          @relation(fields: [contractId], references: [id])
   milestoneId           String?
   milestone             PaymentMilestone? @relation(fields: [milestoneId], references: [id])
+  qaqcFormId            String?           @unique
   grossAmount           Float
   retentionDeducted     Float             @default(0)
   previousBilledAmount  Float             @default(0)
@@ -944,6 +990,7 @@ model WarrantyRecord {
   contract             Contract        @relation(fields: [contractId], references: [id])
   startDate            DateTime
   endDate              DateTime
+  handoverFormId       String?         @unique
   maintenanceFrequency String          @default("QUARTERLY") // NONE | MONTHLY | QUARTERLY
   nextPmDate           DateTime?
   tickets              ServiceTicket[]
@@ -1189,6 +1236,7 @@ model CrmLead {
   stage          String      @default("NEW") // NEW | CONTACTED | SURVEYING | QUOTED | NEGOTIATION | WON | LOST
   expectedValue  Float       @default(0)
   probability    Int         @default(10)
+  lostReason     String?
   ownerName      String?
   nextActionDate DateTime?
   notes          String?
@@ -1256,6 +1304,45 @@ model RfqQuote {
   isSelected   Boolean  @default(false)
   createdBy    String
   createdAt    DateTime @default(now())
+}
+
+model ItemSerial {
+  id          String        @id @default(cuid())
+  itemId      String
+  item        Item          @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  serialNo    String
+  warehouseId String?
+  projectId   String?
+  status      String        @default("IN_STOCK") // IN_STOCK | ISSUED | RETURNED | WARRANTY | DISPOSED
+  movementId  String?
+  movement    StockMovement? @relation(fields: [movementId], references: [id], onDelete: SetNull)
+  ticketId    String?
+  note        String?
+  createdAt   DateTime      @default(now())
+
+  @@unique([itemId, serialNo])
+  @@index([status, itemId])
+}
+
+model MaterialReconciliation {
+  id                 String    @id @default(cuid())
+  recNo              String    @unique
+  projectId          String
+  project            Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  boqVersionId       String?
+  status             String    @default("DRAFT") // DRAFT | SUBMITTED | APPROVED
+  snapshotJson       String
+  totalAllowedCost   Float     @default(0)
+  totalIssuedCost    Float     @default(0)
+  totalReturnedCost  Float     @default(0)
+  variancePct        Float     @default(0)
+  notes              String?
+  approvedBy         String?
+  approvedAt         DateTime?
+  createdBy          String
+  createdAt          DateTime  @default(now())
+
+  @@index([projectId, createdAt])
 }
 
 model StockReservation {

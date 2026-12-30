@@ -6,6 +6,8 @@ import { ACCESS_DENIED_MESSAGE, requireRole } from "@/lib/auth";
 import { writeAudit } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import { canAccessProject } from "@/lib/project-access";
+import { isSafeUploadPath } from "@/lib/storage";
+import { ensureWarrantyFromHandover } from "@/lib/warranty-auto";
 
 function revalidateQaqc(projectId: string) {
   revalidatePath("/qaqc");
@@ -33,6 +35,7 @@ const qaqcUpdateSchema = z.object({
   asBuiltDocs: z.string().trim().optional(),
   omGuide: z.string().trim().optional(),
   signedByClientName: z.string().trim().optional(),
+  attachmentsJson: z.string().optional(),
 });
 
 export async function updateQaqcFormAction(formData: FormData) {
@@ -58,6 +61,7 @@ export async function updateQaqcFormAction(formData: FormData) {
     asBuiltDocs: formData.get("asBuiltDocs") || undefined,
     omGuide: formData.get("omGuide") || undefined,
     signedByClientName: formData.get("signedByClientName") || undefined,
+    attachmentsJson: formData.get("attachmentsJson") || undefined,
   });
   if (!parsed.success) {
     return { ok: false as const, error: parsed.error.issues[0]?.message ?? "Dữ liệu biên bản không hợp lệ" };
@@ -110,17 +114,41 @@ export async function updateQaqcFormAction(formData: FormData) {
       : signedName
         ? "APPROVED"
         : "SUBMITTED";
+  let attachmentsJson: string | undefined;
+  if (d.attachmentsJson !== undefined) {
+    try {
+      const parsedAttachments: unknown = JSON.parse(d.attachmentsJson);
+      if (!Array.isArray(parsedAttachments)) throw new Error("invalid");
+      attachmentsJson = JSON.stringify(
+        parsedAttachments.filter((p): p is string => typeof p === "string" && isSafeUploadPath(p))
+      );
+    } catch {
+      return { ok: false as const, error: "Danh sách tệp đính kèm không hợp lệ" };
+    }
+  }
+
+  const approvedAt = signedName ? (existing.signedAt ?? new Date()) : null;
   await prisma.qaqcForm.update({
     where: { id: existing.id },
     data: {
       title: d.title,
       zoneId: d.zoneId || null,
       formPayloadJson,
+      ...(attachmentsJson !== undefined ? { attachmentsJson } : {}),
       signedByClientName: signedName,
-      signedAt: signedName ? (existing.signedAt ?? new Date()) : null,
+      signedAt: approvedAt,
       status: nextStatus,
     },
   });
+  if (existing.formType === "HANDOVER" && nextStatus === "APPROVED") {
+    await ensureWarrantyFromHandover(prisma, {
+      formId: existing.id,
+      formNo: existing.formNo,
+      projectId: existing.projectId,
+      actor: user,
+      approvedAt: approvedAt ?? undefined,
+    });
+  }
 
   await writeAudit({
     actor: user,
@@ -137,6 +165,59 @@ export async function updateQaqcFormAction(formData: FormData) {
   });
   revalidateQaqc(existing.projectId);
   return { ok: true as const };
+}
+
+export async function approveQaqcFormAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "PM_SITE", "DESIGN"]);
+  if (!user) return { ok: false as const, error: ACCESS_DENIED_MESSAGE };
+  const parsed = z
+    .object({
+      id: z.string().min(1),
+      signedByClientName: z.string().trim().max(120).optional(),
+    })
+    .safeParse({
+      id: formData.get("id"),
+      signedByClientName: formData.get("signedByClientName") || undefined,
+    });
+  if (!parsed.success) return { ok: false as const, error: "Dữ liệu duyệt biên bản không hợp lệ" };
+  const existing = await prisma.qaqcForm.findUnique({ where: { id: parsed.data.id } });
+  if (!existing) return { ok: false as const, error: "Không tìm thấy biên bản QA/QC" };
+  if (!(await canAccessProject(user, existing.projectId))) {
+    return { ok: false as const, error: "Bạn chưa được phân công vào dự án này." };
+  }
+  if (existing.status === "REJECTED_REWORK") {
+    return { ok: false as const, error: "Biên bản bị từ chối yêu cầu làm lại — cần sửa trước khi duyệt." };
+  }
+  const approvedAt = new Date();
+  await prisma.qaqcForm.update({
+    where: { id: existing.id },
+    data: {
+      status: "APPROVED",
+      signedByClientName: parsed.data.signedByClientName || existing.signedByClientName || user.name,
+      signedAt: existing.signedAt ?? approvedAt,
+    },
+  });
+  let warrantyNo: string | null = null;
+  if (existing.formType === "HANDOVER") {
+    warrantyNo = await ensureWarrantyFromHandover(prisma, {
+      formId: existing.id,
+      formNo: existing.formNo,
+      projectId: existing.projectId,
+      actor: user,
+      approvedAt,
+    });
+  }
+  await writeAudit({
+    actor: user,
+    action: "QAQC_FORM_APPROVED",
+    entityType: "QAQC_FORM",
+    entityId: existing.id,
+    projectId: existing.projectId,
+    summary: `${user.name} duyệt biên bản ${existing.formNo}${warrantyNo ? ` — tự kích hoạt bảo hành HĐ ${warrantyNo}` : ""}`,
+    metadata: { formNo: existing.formNo, formType: existing.formType, warrantyContractNo: warrantyNo },
+  });
+  revalidateQaqc(existing.projectId);
+  return { ok: true as const, message: warrantyNo ? `Đã duyệt và kích hoạt bảo hành HĐ ${warrantyNo}` : "Đã duyệt biên bản" };
 }
 
 export async function deleteQaqcFormAction(formData: FormData) {

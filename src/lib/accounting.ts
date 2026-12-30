@@ -58,6 +58,15 @@ export interface JournalSourceInvoice {
   projectCode?: string | null;
 }
 
+export interface JournalSourceRetention {
+  id: string;
+  orderNo: string;
+  subcontractorName: string;
+  retentionHeldAmount: number;
+  createdAt: Date;
+  projectCode?: string | null;
+}
+
 export interface JournalSourceIpc {
   id: string;
   ipcNo: string;
@@ -105,6 +114,7 @@ export function buildJournalEntries(input: {
   expenses: Array<JournalSourceExpense & { projectCode?: string | null }>;
   invoices: JournalSourceInvoice[];
   ipcs: JournalSourceIpc[];
+  retentions?: JournalSourceRetention[];
 }): JournalEntry[] {
   const entries: JournalEntry[] = [];
 
@@ -195,6 +205,24 @@ export function buildJournalEntries(input: {
       lines: [line("131", revenue, 0), line("511", 0, revenue)],
       totalDebit: Math.round(revenue),
       totalCredit: Math.round(revenue),
+    });
+  }
+
+  for (const ret of input.retentions ?? []) {
+    if (ret.retentionHeldAmount <= 0.009) continue;
+    entries.push({
+      id: `RET-${ret.id}`,
+      date: ret.createdAt,
+      docNo: ret.orderNo,
+      sourceType: "EXPENSE",
+      projectCode: ret.projectCode ?? null,
+      description: `Giữ lại bảo hành ${Math.round(ret.retentionHeldAmount).toLocaleString("vi-VN")} đ — ${ret.subcontractorName}`,
+      lines: [
+        line("154", ret.retentionHeldAmount, 0),
+        line("332", 0, ret.retentionHeldAmount),
+      ],
+      totalDebit: Math.round(ret.retentionHeldAmount),
+      totalCredit: Math.round(ret.retentionHeldAmount),
     });
   }
 

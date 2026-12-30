@@ -69,7 +69,7 @@ export async function BankReconciliationPanel() {
 }
 
 export async function LedgerPanel() {
-  const [payments, expenses, invoices, ipcs, depreciations] = await Promise.all([
+  const [payments, expenses, invoices, ipcs, depreciations, retentions] = await Promise.all([
     prisma.payment.findMany({
       include: { project: { select: { code: true } } },
       orderBy: { paymentDate: "desc" },
@@ -93,6 +93,14 @@ export async function LedgerPanel() {
     prisma.assetDepreciation.findMany({
       where: { expenseId: { not: null } },
       select: { expenseId: true },
+    }),
+    prisma.subcontractProgress.findMany({
+      include: {
+        subcontractOrder: {
+          include: { subcontractor: { select: { name: true } }, project: { select: { code: true } } },
+        },
+      },
+      orderBy: { createdAt: "desc" },
     }),
   ]);
   const depreciationExpenseIds = new Set(
@@ -151,6 +159,14 @@ export async function LedgerPanel() {
       netPayableAmount: ipc.netPayableAmount,
       createdAt: ipc.createdAt,
       projectCode: ipc.project.code,
+    })),
+    retentions: retentions.map((r) => ({
+      id: r.id,
+      orderNo: r.subcontractOrder.orderNo,
+      subcontractorName: r.subcontractOrder.subcontractor.name,
+      retentionHeldAmount: r.retentionHeldAmount,
+      createdAt: r.createdAt,
+      projectCode: r.subcontractOrder.project.code,
     })),
   });
 
@@ -481,7 +497,7 @@ export async function VatPanel() {
 }
 
 export async function FinancialStatementsPanel() {
-  const [ipcs, overview, openMilestones, ipcsRetention, allInvoices, allPayments, stockBalances, fixedAssets] =
+  const [ipcs, overview, openMilestones, ipcsRetention, allInvoices, allPayments, stockBalances, fixedAssets, subRetention] =
     await Promise.all([
       prisma.invoiceIpc.findMany({ select: { projectId: true, grossAmount: true } }),
       getDashboardOverview(null),
@@ -491,6 +507,7 @@ export async function FinancialStatementsPanel() {
       prisma.payment.findMany({ select: { direction: true, amount: true } }),
       prisma.stockBalance.findMany({ include: { item: { select: { standardCost: true } } } }),
       prisma.fixedAsset.findMany({ include: { depreciations: { select: { amount: true } } } }),
+      prisma.subcontractProgress.aggregate({ _sum: { retentionHeldAmount: true } }),
     ]);
 
   const revenueTotal = ipcs.reduce((s, i) => s + i.grossAmount, 0);
@@ -518,7 +535,13 @@ export async function FinancialStatementsPanel() {
   });
 
   const arTotal = (openMilestones._sum.amount ?? 0) + (ipcsRetention._sum.retentionDeducted ?? 0);
-  const apTotal = allInvoices.reduce((s, inv) => s + Math.max(0, inv.amount - inv.paidAmount), 0);
+  const apSupplier = allInvoices.reduce((s, inv) => s + Math.max(0, inv.amount - inv.paidAmount), 0);
+  const apSubcontractRetention = subRetention._sum.retentionHeldAmount ?? 0;
+  const apTotal = apSupplier + apSubcontractRetention;
+  const employerInsuranceTotal = overview.projectRows.reduce(
+    (s, p) => s + p.finance.employerInsuranceCost,
+    0
+  );
   const cashNet = allPayments.reduce(
     (s, p) => s + (p.direction === "INBOUND_AR" ? p.amount : -p.amount),
     0
@@ -629,7 +652,12 @@ export async function FinancialStatementsPanel() {
             <div className="border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs font-bold uppercase tracking-wide text-slate-600">Nguồn vốn</div>
             <table className="w-full text-xs">
               <tbody className="divide-y divide-slate-100">
-                <tr><td className="px-4 py-2 text-slate-700">Phải trả nhà cung cấp</td><td className="px-4 py-2 text-right tabular-nums">{formatVnd(apTotal)}</td></tr>
+                <tr>
+                  <td className="px-4 py-2 text-slate-700">
+                    Phải trả NCC ({formatVnd(apSupplier)}) + giữ bảo hành thầu phụ ({formatVnd(apSubcontractRetention)})
+                  </td>
+                  <td className="px-4 py-2 text-right tabular-nums">{formatVnd(apTotal)}</td>
+                </tr>
                 <tr><td className="px-4 py-2 text-slate-700">Vốn chủ sở hữu / Lợi nhuận luỹ kế (cân đối)</td><td className="px-4 py-2 text-right tabular-nums">{formatVnd(equity)}</td></tr>
                 <tr className="bg-slate-50 font-bold"><td className="px-4 py-2.5">Tổng nguồn vốn</td><td className="px-4 py-2.5 text-right tabular-nums">{formatVnd(apTotal + equity)}</td></tr>
               </tbody>
@@ -637,7 +665,7 @@ export async function FinancialStatementsPanel() {
           </div>
         </div>
         <p className="text-[11px] text-slate-500">
-          Lợi nhuận gộp kỳ này (theo IPC) {formatVnd(grossProfit)}; chênh lệch với vốn chủ sở hữu phản ánh dòng tiền ròng, tồn kho, tài sản cố định và công nợ chưa quyết toán.
+          Lợi nhuận gộp kỳ này (theo IPC) {formatVnd(grossProfit)}; chi phí lương đã bao gồm bảo hiểm DN phân bổ theo dự án {formatVnd(employerInsuranceTotal)}; chênh lệch với vốn chủ sở hữu phản ánh dòng tiền ròng, tồn kho, tài sản cố định và công nợ chưa quyết toán.
         </p>
       </section>
     </div>

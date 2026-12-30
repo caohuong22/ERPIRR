@@ -11,6 +11,7 @@ import { nextDocNo } from "@/lib/doc-number";
 import { notifyRoles } from "@/lib/notifications";
 import { canAccessProject, getProjectMemberRole } from "@/lib/project-access";
 import { isSafeUploadPath } from "@/lib/storage";
+import { ensureWarrantyFromHandover } from "@/lib/warranty-auto";
 import {
   calculateLaborDayCost,
   convertToBaseQty,
@@ -1418,6 +1419,7 @@ const qaqcSchema = z.object({
   asBuiltDocs: z.string().trim().optional(),
   omGuide: z.string().trim().optional(),
   signedByClientName: z.string().trim().optional(),
+  attachmentsJson: z.string().optional(),
 });
 
 export async function createQaqcFormAction(formData: FormData) {
@@ -1446,6 +1448,7 @@ export async function createQaqcFormAction(formData: FormData) {
     asBuiltDocs: formData.get("asBuiltDocs") || undefined,
     omGuide: formData.get("omGuide") || undefined,
     signedByClientName: formData.get("signedByClientName") || undefined,
+    attachmentsJson: formData.get("attachmentsJson") || undefined,
   });
 
   if (!parsed.success) {
@@ -1498,6 +1501,20 @@ export async function createQaqcFormAction(formData: FormData) {
     if (data.result) payload.result = data.result;
   }
 
+  let attachments: string[] = [];
+  if (data.attachmentsJson) {
+    try {
+      const parsedAttachments: unknown = JSON.parse(data.attachmentsJson);
+      if (Array.isArray(parsedAttachments)) {
+        attachments = parsedAttachments.filter(
+          (p): p is string => typeof p === "string" && isSafeUploadPath(p)
+        );
+      }
+    } catch {
+      return { ok: false, error: "Danh sách tệp đính kèm không hợp lệ" };
+    }
+  }
+
   const nextStatus =
     data.result === "KHÔNG ĐẠT"
       ? "REJECTED_REWORK"
@@ -1516,10 +1533,20 @@ export async function createQaqcFormAction(formData: FormData) {
         title: data.title,
         status: nextStatus,
         formPayloadJson: Object.keys(payload).length > 0 ? JSON.stringify(payload) : null,
+        attachmentsJson: attachments.length > 0 ? JSON.stringify(attachments) : null,
         signedByClientName: data.signedByClientName || null,
         signedAt: data.signedByClientName ? new Date() : null,
       },
     });
+    if (data.formType === "HANDOVER" && form.status === "APPROVED") {
+      await ensureWarrantyFromHandover(tx, {
+        formId: form.id,
+        formNo: form.formNo,
+        projectId: data.projectId,
+        actor: user,
+        approvedAt: form.signedAt ?? undefined,
+      });
+    }
     await writeAudit(
       {
         actor: user,

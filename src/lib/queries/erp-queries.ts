@@ -52,6 +52,7 @@ async function buildProjectFinanceSummaries(
     payments,
     budgets,
     purchaseOrders,
+    payrollRecords,
   ] = await Promise.all([
     prisma.contract.findMany({
       where: { ...projectFilter, status: { not: "TERMINATED" } },
@@ -84,6 +85,9 @@ async function buildProjectFinanceSummaries(
       where: { ...projectFilter, status: { in: ["DRAFT", "SENT", "PARTIAL_RECEIVED"] } },
       include: { lines: true },
     }),
+    prisma.payrollRecord.findMany({
+      select: { period: true, workerId: true, insuranceEmployer: true },
+    }),
   ]);
 
   function groupByProject<T extends { projectId: string | null }>(rows: T[]) {
@@ -106,6 +110,34 @@ async function buildProjectFinanceSummaries(
   const payByProj = groupByProject(payments);
   const budgetByProj = groupByProject(budgets);
   const poByProj = groupByProject(purchaseOrders);
+
+  // Phân bổ bảo hiểm DN từ bản chốt lương theo tỷ lệ công nội bộ của từng kỳ/dự án
+  const employerInsuranceByProject = new Map<string, number>();
+  const internalUnitsByKey = new Map<string, number>();
+  const internalUnitsByWorkerPeriod = new Map<string, number>();
+  for (const ts of timesheets) {
+    if (ts.worker.workerType !== "INTERNAL_TECH") continue;
+    const period = ts.workDate.toISOString().slice(0, 7);
+    const key = `${period}:${ts.workerId}`;
+    internalUnitsByWorkerPeriod.set(key, (internalUnitsByWorkerPeriod.get(key) ?? 0) + ts.workUnits);
+    const projKey = `${key}:${ts.projectId}`;
+    internalUnitsByKey.set(projKey, (internalUnitsByKey.get(projKey) ?? 0) + ts.workUnits);
+  }
+  for (const rec of payrollRecords) {
+    if (rec.insuranceEmployer <= 0) continue;
+    const key = `${rec.period}:${rec.workerId}`;
+    const totalUnits = internalUnitsByWorkerPeriod.get(key) ?? 0;
+    if (totalUnits <= 0) continue;
+    for (const [projKey, units] of internalUnitsByKey.entries()) {
+      if (!projKey.startsWith(`${key}:`)) continue;
+      const projectId = projKey.slice(key.length + 1);
+      const share = rec.insuranceEmployer * (units / totalUnits);
+      employerInsuranceByProject.set(
+        projectId,
+        (employerInsuranceByProject.get(projectId) ?? 0) + share
+      );
+    }
+  }
 
   for (const projectId of projectIds) {
     const pContracts = contractsByProj.get(projectId) ?? [];
@@ -183,6 +215,7 @@ async function buildProjectFinanceSummaries(
         siteOverheadExpense,
         cashInTotal,
         cashOutTotal,
+        employerInsuranceCost: employerInsuranceByProject.get(projectId) ?? 0,
         budgets: pBudget,
         committedByCategory: {
           MATERIAL: committedMaterialCost,

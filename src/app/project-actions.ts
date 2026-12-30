@@ -792,6 +792,25 @@ export async function recordSubcontractProgressAction(formData: FormData) {
   const retentionHeld = Math.round(d.certifiedAmount * retentionPct);
   const netPayable = d.certifiedAmount - retentionHeld;
 
+  // Tự tổng hợp sản lượng từ DSR đã duyệt của đúng đội khoán này, trừ phần đã đối chiếu ở các đợt trước
+  const approvedLogs = await prisma.dailyWorkLog.findMany({
+    where: {
+      projectId: d.projectId,
+      subcontractorId: order.subcontractorId,
+      dsr: { status: "APPROVED" },
+    },
+    select: { qtyDoneToday: true },
+  });
+  const totalLogged = approvedLogs.reduce((s, l) => s + l.qtyDoneToday, 0);
+  const previouslyLinked = order.progressRecords.reduce(
+    (s, r) => s + (r.linkedWorkLogsQty ?? 0),
+    0
+  );
+  const linkedWorkLogsQty = Math.max(
+    0,
+    Math.round((totalLogged - previouslyLinked) * 1000) / 1000
+  );
+
   await prisma.$transaction(async (tx) => {
     const paymentNo = await nextDocNo(tx, "PC");
     const payment = await tx.payment.create({
@@ -812,6 +831,7 @@ export async function recordSubcontractProgressAction(formData: FormData) {
       data: {
         subcontractOrderId: order.id,
         periodNo: order.progressRecords.length + 1,
+        linkedWorkLogsQty,
         workDonePct: d.workDonePct,
         certifiedAmount: d.certifiedAmount,
         retentionHeldAmount: retentionHeld,

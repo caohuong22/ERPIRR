@@ -28,6 +28,8 @@ export interface ProjectFinancialInput {
   budgets: BudgetLineInput[];
   /** Chi phí đã cam kết nhưng chưa phát sinh thực tế (PO chưa nhận đủ, giá trị giao khoán còn lại) */
   committedByCategory?: Record<string, number>;
+  /** Bảo hiểm DN phân bổ cho nhân công nội bộ của dự án (ngoài lương chấm công) */
+  employerInsuranceCost?: number;
 }
 
 export interface BudgetCategoryVariance {
@@ -47,6 +49,7 @@ export interface BudgetCategoryVariance {
 export interface ProjectFinancialSummary {
   contractRevenue: number;
   materialNetCost: number;
+  employerInsuranceCost: number;
   totalLaborAndSubcontractCost: number;
   totalSiteExpenseCost: number;
   totalActualCost: number;
@@ -70,8 +73,10 @@ export function computeProjectFinancialSummary(
     0,
     input.issuedMaterialCost - input.returnedMaterialCost
   );
+  const employerInsuranceCost = Math.max(0, input.employerInsuranceCost ?? 0);
+  const internalLaborCost = input.internalLaborCost + employerInsuranceCost;
   const totalLaborAndSubcontractCost =
-    input.internalLaborCost +
+    internalLaborCost +
     input.casualLaborCost +
     input.subcontractCertifiedCost;
   const totalSiteExpenseCost =
@@ -87,7 +92,7 @@ export function computeProjectFinancialSummary(
 
   const actualByCategory: Record<string, number> = {
     MATERIAL: materialNetCost,
-    INTERNAL_LABOR: input.internalLaborCost,
+    INTERNAL_LABOR: internalLaborCost,
     CASUAL_LABOR: input.casualLaborCost,
     SUBCONTRACT: input.subcontractCertifiedCost,
     EQUIPMENT_RENTAL: input.equipmentRentalExpense,
@@ -124,6 +129,7 @@ export function computeProjectFinancialSummary(
   return {
     contractRevenue,
     materialNetCost,
+    employerInsuranceCost,
     totalLaborAndSubcontractCost,
     totalSiteExpenseCost,
     totalActualCost,

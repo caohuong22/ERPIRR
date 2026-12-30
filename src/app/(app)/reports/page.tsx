@@ -64,12 +64,14 @@ export default async function ReportsPage() {
   const today = new Date();
   const monthStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 11, 1));
 
-  const [invoices, milestones, ipcs, payments, overview] = await Promise.all([
+  const [invoices, milestones, ipcs, payments, overview, purchaseOrders, subProgress] =
+    await Promise.all([
     prisma.purchaseInvoice.findMany({
       where: { status: { not: "PAID" } },
       include: {
         supplier: { select: { name: true } },
         project: { select: { code: true } },
+        po: { select: { poNo: true, totalAmount: true } },
       },
       orderBy: { dueDate: "asc" },
     }),
@@ -97,6 +99,22 @@ export default async function ReportsPage() {
       select: { direction: true, amount: true, paymentDate: true },
     }),
     getDashboardOverview(null),
+    prisma.purchaseOrder.findMany({
+      include: { supplier: { select: { name: true } }, project: { select: { code: true } } },
+      orderBy: { createdAt: "desc" },
+      take: 300,
+    }),
+    prisma.subcontractProgress.findMany({
+      include: {
+        subcontractOrder: {
+          include: {
+            subcontractor: { select: { name: true } },
+            project: { select: { code: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    }),
   ]);
 
   // ---- AP: công nợ NCC ----
@@ -108,6 +126,7 @@ export default async function ReportsPage() {
         invoiceNo: inv.invoiceNo,
         supplierName: inv.supplier.name,
         projectCode: inv.project?.code ?? "—",
+        poNo: inv.po?.poNo ?? null,
         amount: inv.amount,
         paidAmount: inv.paidAmount,
         outstanding,
@@ -118,6 +137,70 @@ export default async function ReportsPage() {
     .filter((r) => r.outstanding > 0.009)
     .sort((a, b) => BUCKET_ORDER.indexOf(a.bucket) - BUCKET_ORDER.indexOf(b.bucket));
   const apTotal = apRows.reduce((s, r) => s + r.outstanding, 0);
+
+  // Đối chiếu hóa đơn NCC ↔ PO / hợp đồng
+  const poReconMap = new Map<
+    string,
+    {
+      poNo: string;
+      supplierName: string;
+      projectCode: string;
+      poAmount: number;
+      invoicedAmount: number;
+      paidAmount: number;
+    }
+  >();
+  for (const po of purchaseOrders) {
+    poReconMap.set(po.id, {
+      poNo: po.poNo,
+      supplierName: po.supplier.name,
+      projectCode: po.project?.code ?? "Kho chung",
+      poAmount: po.totalAmount,
+      invoicedAmount: 0,
+      paidAmount: 0,
+    });
+  }
+  for (const inv of invoices) {
+    const key = inv.poId ?? `NO_PO:${inv.invoiceNo}`;
+    const entry =
+      poReconMap.get(key) ??
+      {
+        poNo: inv.po?.poNo ?? "Không gắn PO",
+        supplierName: inv.supplier.name,
+        projectCode: inv.project?.code ?? "—",
+        poAmount: 0,
+        invoicedAmount: 0,
+        paidAmount: 0,
+      };
+    entry.invoicedAmount += inv.amount;
+    entry.paidAmount += inv.paidAmount;
+    poReconMap.set(key, entry);
+  }
+  const poReconRows = Array.from(poReconMap.values()).map((r) => ({
+    ...r,
+    remainingPo: r.poAmount > 0 ? Math.max(0, r.poAmount - r.invoicedAmount) : 0,
+  }));
+
+  // Tiền giữ lại bảo hành phải trả đội thầu phụ
+  const subRetentionMap = new Map<
+    string,
+    { orderNo: string; subcontractorName: string; projectCode: string; certified: number; retention: number }
+  >();
+  for (const rec of subProgress) {
+    const ord = rec.subcontractOrder;
+    const entry = subRetentionMap.get(ord.id) ?? {
+      orderNo: ord.orderNo,
+      subcontractorName: ord.subcontractor.name,
+      projectCode: ord.project.code,
+      certified: 0,
+      retention: 0,
+    };
+    entry.certified += rec.certifiedAmount;
+    entry.retention += rec.retentionHeldAmount;
+    subRetentionMap.set(ord.id, entry);
+  }
+  const subRetentionRows = Array.from(subRetentionMap.values()).filter((r) => r.retention > 0.009);
+  const subRetentionTotal = subRetentionRows.reduce((s, r) => s + r.retention, 0);
   const apByBucket = BUCKET_ORDER.map((bucket) => ({
     bucket,
     count: apRows.filter((r) => r.bucket === bucket).length,
@@ -241,11 +324,12 @@ export default async function ReportsPage() {
                   <ExportTableButton
                     fileName="ERPIRR-Cong-no-NCC"
                     sheetName="AP"
-                    headers={["Số hóa đơn", "Nhà cung cấp", "Dự án", "Giá trị", "Đã trả", "Còn nợ", "Hạn thanh toán", "Nhóm tuổi nợ"]}
+                    headers={["Số hóa đơn", "Nhà cung cấp", "Dự án", "PO / HĐ", "Giá trị", "Đã trả", "Còn nợ", "Hạn thanh toán", "Nhóm tuổi nợ"]}
                     rows={apRows.map((r) => [
                       r.invoiceNo,
                       r.supplierName,
                       r.projectCode,
+                      r.poNo ?? "Không gắn PO",
                       Math.round(r.amount),
                       Math.round(r.paidAmount),
                       Math.round(r.outstanding),
@@ -260,7 +344,7 @@ export default async function ReportsPage() {
                       <tr>
                         <th className="px-4 py-2.5">Số hóa đơn</th>
                         <th className="px-4 py-2.5">Nhà cung cấp</th>
-                        <th className="px-4 py-2.5">Dự án</th>
+                        <th className="px-4 py-2.5">Dự án / PO</th>
                         <th className="px-4 py-2.5 text-right">Giá trị</th>
                         <th className="px-4 py-2.5 text-right">Đã trả</th>
                         <th className="px-4 py-2.5 text-right">Còn nợ</th>
@@ -278,7 +362,10 @@ export default async function ReportsPage() {
                         <tr key={r.id}>
                           <td className="px-4 py-2.5 font-mono text-xs font-bold text-slate-800">{r.invoiceNo}</td>
                           <td className="px-4 py-2.5 text-slate-800">{r.supplierName}</td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-slate-600">{r.projectCode}</td>
+                          <td className="px-4 py-2.5 text-xs text-slate-600">
+                            <span className="font-mono font-bold">{r.projectCode}</span>
+                            {r.poNo ? <p className="text-[10px] text-slate-400">PO {r.poNo}</p> : null}
+                          </td>
                           <td className="px-4 py-2.5 text-right tabular-nums">{formatVnd(r.amount)}</td>
                           <td className="px-4 py-2.5 text-right tabular-nums text-emerald-700">{formatVnd(r.paidAmount)}</td>
                           <td className="px-4 py-2.5 text-right font-semibold tabular-nums text-rose-600">{formatVnd(r.outstanding)}</td>
@@ -297,6 +384,95 @@ export default async function ReportsPage() {
                       </tfoot>
                     )}
                   </table>
+                </div>
+
+                <div className="grid gap-4 lg:grid-cols-2">
+                  <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-semibold text-slate-900">Đối soát Hóa đơn NCC ↔ PO / Hợp đồng</h3>
+                        <p className="text-[11px] text-slate-500">Đối chiếu giá trị PO với hóa đơn đã nhận và tiền đã thanh toán.</p>
+                      </div>
+                      <ExportTableButton
+                        fileName="ERPIRR-Doi-chieu-PO-Hoa-don"
+                        sheetName="POvsInvoice"
+                        headers={["PO / HĐ", "NCC", "Dự án", "Giá trị PO", "Đã hóa đơn", "Đã thanh toán", "PO chưa hóa đơn"]}
+                        rows={poReconRows.map((r) => [
+                          r.poNo,
+                          r.supplierName,
+                          r.projectCode,
+                          Math.round(r.poAmount),
+                          Math.round(r.invoicedAmount),
+                          Math.round(r.paidAmount),
+                          Math.round(r.remainingPo),
+                        ])}
+                      />
+                    </div>
+                    <div className="overflow-x-auto rounded-lg border border-slate-200">
+                      <table className="w-full min-w-[560px] text-left text-xs">
+                        <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
+                          <tr>
+                            <th className="px-2.5 py-2">PO / HĐ</th>
+                            <th className="px-2.5 py-2">NCC / Dự án</th>
+                            <th className="px-2.5 py-2 text-right">PO</th>
+                            <th className="px-2.5 py-2 text-right">Hóa đơn</th>
+                            <th className="px-2.5 py-2 text-right">Đã trả</th>
+                            <th className="px-2.5 py-2 text-right">Chưa HĐ</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {poReconRows.length === 0 && (
+                            <tr><td colSpan={6} className="px-3 py-5 text-center text-slate-500">Chưa có PO / hóa đơn.</td></tr>
+                          )}
+                          {poReconRows.map((r, idx) => (
+                            <tr key={`${r.poNo}-${idx}`}>
+                              <td className="px-2.5 py-2 font-mono font-semibold text-slate-800">{r.poNo}</td>
+                              <td className="px-2.5 py-2 text-slate-600">{r.supplierName} <span className="font-mono text-[10px]">· {r.projectCode}</span></td>
+                              <td className="px-2.5 py-2 text-right tabular-nums">{formatCompactVnd(r.poAmount)}</td>
+                              <td className="px-2.5 py-2 text-right tabular-nums">{formatCompactVnd(r.invoicedAmount)}</td>
+                              <td className="px-2.5 py-2 text-right tabular-nums text-emerald-700">{formatCompactVnd(r.paidAmount)}</td>
+                              <td className={`px-2.5 py-2 text-right tabular-nums ${r.remainingPo > 0 ? "text-amber-700" : "text-slate-400"}`}>{formatCompactVnd(r.remainingPo)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+
+                  <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
+                    <div>
+                      <h3 className="text-sm font-semibold text-slate-900">Tiền giữ lại bảo hành phải trả thầu phụ</h3>
+                      <p className="text-[11px] text-slate-500">Tổng retention đã khấu trừ qua các đợt nghiệm thu giao khoán — chờ hoàn trả sau bảo hành.</p>
+                    </div>
+                    <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-800">
+                      Tổng phải trả thầu phụ: {formatVnd(subRetentionTotal)}
+                    </p>
+                    <div className="overflow-x-auto rounded-lg border border-slate-200">
+                      <table className="w-full min-w-[520px] text-left text-xs">
+                        <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
+                          <tr>
+                            <th className="px-2.5 py-2">Giao khoán</th>
+                            <th className="px-2.5 py-2">Đội thầu / Dự án</th>
+                            <th className="px-2.5 py-2 text-right">Đã nghiệm thu</th>
+                            <th className="px-2.5 py-2 text-right">Giữ lại</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {subRetentionRows.length === 0 && (
+                            <tr><td colSpan={4} className="px-3 py-5 text-center text-slate-500">Chưa có khoản giữ lại thầu phụ.</td></tr>
+                          )}
+                          {subRetentionRows.map((r) => (
+                            <tr key={r.orderNo}>
+                              <td className="px-2.5 py-2 font-mono font-semibold text-slate-800">{r.orderNo}</td>
+                              <td className="px-2.5 py-2 text-slate-600">{r.subcontractorName} <span className="font-mono text-[10px]">· {r.projectCode}</span></td>
+                              <td className="px-2.5 py-2 text-right tabular-nums">{formatVnd(r.certified)}</td>
+                              <td className="px-2.5 py-2 text-right font-semibold tabular-nums text-amber-700">{formatVnd(r.retention)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
                 </div>
               </div>
             ),

@@ -6,6 +6,7 @@ import {
   type QaqcGridRow,
 } from "@/components/qaqc-grid";
 import { getSession } from "@/lib/auth";
+import { prisma } from "@/lib/db";
 import { getAccessibleProjectIds } from "@/lib/project-access";
 import { getQaqcWorkspace } from "@/lib/queries/erp-queries";
 
@@ -15,8 +16,14 @@ export default async function QaqcPage() {
   const session = await getSession();
   const accessibleProjectIds = session ? await getAccessibleProjectIds(session.user) : null;
   const { forms, projects, zones } = await getQaqcWorkspace(accessibleProjectIds);
+  const ipcs = await prisma.invoiceIpc.findMany({
+    where: { qaqcFormId: { in: forms.map((f) => f.id) } },
+    select: { id: true, qaqcFormId: true, ipcNo: true, status: true },
+  });
+  const ipcByForm = new Map(ipcs.map((i) => [i.qaqcFormId, i]));
   const role = session?.user.role ?? "";
   const canEdit = role === "DIRECTOR" || role === "PM_SITE" || role === "DESIGN";
+  const canCreateIpc = role === "DIRECTOR" || role === "ACCOUNTING";
 
   const rows: QaqcGridRow[] = forms.map((f) => {
     let payloadEntries: QaqcGridRow["payloadEntries"] = [];
@@ -36,6 +43,18 @@ export default async function QaqcPage() {
     }
     const num = (v: unknown) => (typeof v === "number" ? v : null);
     const str = (v: unknown) => (typeof v === "string" ? v : null);
+    let attachments: string[] = [];
+    if (f.attachmentsJson) {
+      try {
+        const parsedAttachments: unknown = JSON.parse(f.attachmentsJson);
+        if (Array.isArray(parsedAttachments)) {
+          attachments = parsedAttachments.filter((p): p is string => typeof p === "string");
+        }
+      } catch {
+        attachments = [];
+      }
+    }
+    const linkedIpc = ipcByForm.get(f.id) ?? null;
     return {
       id: f.id,
       formNo: f.formNo,
@@ -68,6 +87,10 @@ export default async function QaqcPage() {
       zones: zones
         .filter((z) => z.projectId === f.projectId)
         .map((z) => ({ id: z.id, zoneCode: z.zoneCode, zoneName: z.zoneName })),
+      attachments,
+      ipcId: linkedIpc?.id ?? null,
+      ipcNo: linkedIpc?.ipcNo ?? null,
+      ipcStatus: linkedIpc?.status ?? null,
     };
   });
 
@@ -91,7 +114,7 @@ export default async function QaqcPage() {
         <h2 className="text-base font-semibold text-slate-900">
           Sổ biên bản QA/QC ({forms.length} hồ sơ)
         </h2>
-        <QaqcFormsGrid rows={rows} canEdit={canEdit} />
+        <QaqcFormsGrid rows={rows} canEdit={canEdit} canApprove={canEdit} canCreateIpc={canCreateIpc} />
       </div>
     </div>
   );

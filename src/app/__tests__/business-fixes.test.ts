@@ -102,6 +102,7 @@ beforeEach(() => {
   prismaMock.notification.create.mockResolvedValue({ id: "notif-1" });
   txMock.payment.create.mockResolvedValue({ id: "pay-new" });
   txMock.subcontractProgress.create.mockResolvedValue({ id: "prog-new" });
+  prismaMock.dailyWorkLog = { findMany: vi.fn().mockResolvedValue([]) };
 });
 
 describe("DSR approval workflow", () => {
@@ -337,6 +338,7 @@ describe("subcontract progress controls", () => {
     id: "ord1",
     orderNo: "GK-2026-00001",
     projectId: "p1",
+    subcontractorId: "sub-1",
     contractAmount: 100_000_000,
     subcontractor: { name: "Đội A" },
     progressRecords: [{ certifiedAmount: 70_000_000 }],
@@ -367,6 +369,33 @@ describe("subcontract progress controls", () => {
     expect(txMock.subcontractProgress).toBeDefined();
     expect(txMock.payment.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ amount: 27_000_000, direction: "OUTBOUND_AP" }),
+    });
+  });
+
+  it("tự đối chiếu sản lượng DSR đã duyệt của đúng đội khoán vào linkedWorkLogsQty", async () => {
+    prismaMock.subcontractOrder = { findUnique: vi.fn().mockResolvedValue(order) };
+    prismaMock.contract = { findFirst: vi.fn().mockResolvedValue({ retentionPct: 0.05 }) };
+    prismaMock.dailyWorkLog.findMany.mockResolvedValue([
+      { qtyDoneToday: 120 },
+      { qtyDoneToday: 80 },
+    ]);
+    nextDocNoMock.mockResolvedValue("PC-2026-00003");
+
+    const res = await recordSubcontractProgressAction(
+      fd({ projectId: "p1", subcontractOrderId: "ord1", workDonePct: "90", certifiedAmount: "30000000" })
+    );
+
+    expect(res).toEqual({ ok: true });
+    expect(prismaMock.dailyWorkLog.findMany).toHaveBeenCalledWith({
+      where: {
+        projectId: "p1",
+        subcontractorId: order.subcontractorId,
+        dsr: { status: "APPROVED" },
+      },
+      select: { qtyDoneToday: true },
+    });
+    expect(txMock.subcontractProgress.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ linkedWorkLogsQty: 200 }),
     });
   });
 
