@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { getSession } from "@/lib/auth";
 import { createPresignedGetUrl, isObjectStorageConfigured } from "@/lib/r2";
 import { isSafeUploadPath, uploadRoot } from "@/lib/storage";
 
@@ -17,6 +18,14 @@ export async function GET(
   _request: Request,
   context: { params: Promise<{ path: string[] }> }
 ) {
+  const session = await getSession();
+  if (!session) {
+    return new Response("Unauthorized", {
+      status: 401,
+      headers: { "Cache-Control": "no-store" },
+    });
+  }
+
   const { path: segments } = await context.params;
   const relativeKey = segments.join("/");
   if (!isSafeUploadPath(relativeKey)) {
