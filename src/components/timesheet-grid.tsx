@@ -1,5 +1,7 @@
 "use client";
 
+import { updateTimesheetAction } from "@/app/actions";
+import { EditModalButton } from "@/components/edit-modal";
 import { SmartGrid, type SmartGridColumn } from "@/components/smart-grid";
 import { formatCompactVnd, formatNumber, formatVnd } from "@/lib/format";
 
@@ -43,7 +45,13 @@ function formatDateVN(iso: string): string {
   }).format(d);
 }
 
-export function TimesheetsGrid({ rows }: { rows: TimesheetGridRow[] }) {
+export function TimesheetsGrid({
+  rows,
+  canEdit = false,
+}: {
+  rows: TimesheetGridRow[];
+  canEdit?: boolean;
+}) {
   const projectOptions = Array.from(new Set(rows.map((r) => r.projectCode)))
     .sort()
     .map((code) => ({ value: code, label: code }));
@@ -170,6 +178,57 @@ export function TimesheetsGrid({ rows }: { rows: TimesheetGridRow[] }) {
       exportFileName="ERPIRR-Bang-cong"
       viewModule="SITEWORK_TIMESHEETS"
       emptyText="Chưa có dữ liệu chấm công."
+      rowActions={(r) => {
+        if (!canEdit) return null;
+        return (
+          <EditModalButton
+            title={`Sửa chấm công ${r.workerName} — ${formatDateVN(r.workDate)}`}
+            description={`${r.projectCode}${r.dsrReportNo ? ` · ${r.dsrReportNo}` : ""} · DSR đã duyệt sẽ được tính lại lương ngay (nếu kỳ lương chưa khóa).`}
+            action={updateTimesheetAction}
+            hiddenFields={{ id: r.id }}
+            fields={[
+              {
+                name: "shift",
+                label: "Ca làm việc *",
+                type: "select",
+                options: shiftOptions,
+                defaultValue: r.shift,
+                required: true,
+              },
+              {
+                name: "workUnits",
+                label: "Số công (FULL_DAY: 0.5–3) *",
+                type: "number",
+                min: 0.5,
+                max: 3,
+                step: 0.5,
+                defaultValue: r.workUnits,
+                required: true,
+                help: "Ca sáng/chiều luôn tính 0.5 công.",
+              },
+              {
+                name: "overtimeHours",
+                label: "Tăng ca (giờ)",
+                type: "number",
+                min: 0,
+                step: 0.5,
+                defaultValue: r.overtimeHours,
+              },
+              {
+                name: "siteAllowanceAmount",
+                label: "Phụ cấp công trình (VNĐ)",
+                type: "number",
+                min: 0,
+                step: 1000,
+                defaultValue: r.siteAllowanceAmount,
+              },
+              { name: "note", label: "Ghi chú", type: "textarea", defaultValue: r.note ?? "", fullWidth: true },
+            ]}
+            triggerLabel="Sửa"
+            submitLabel="Lưu chấm công"
+          />
+        );
+      }}
       footerSummary={(filtered) => (
         <>
           <span>

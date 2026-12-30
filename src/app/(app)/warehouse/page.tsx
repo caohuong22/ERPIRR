@@ -1,6 +1,10 @@
+import { ActionButton, EditModalButton } from "@/components/edit-modal";
 import { ItemCreateForm } from "@/components/item-create-form";
 import { SectionTabs } from "@/components/section-tabs";
 import { StockMovementForm } from "@/components/stock-movement-form";
+import { createReservationAction, releaseReservationAction } from "@/app/inventory-actions";
+import { prisma } from "@/lib/db";
+import { formatDateVi } from "@/lib/format";
 import {
   ItemCatalogManager,
   StockAdjustButton,
@@ -37,6 +41,20 @@ export default async function WarehousePage() {
   const accessibleProjectIds = session ? await getAccessibleProjectIds(session.user) : null;
   const { items, warehouses, balances, movements, projects, boqAllowances, avgCosts } =
     await getWarehouseWorkspace(accessibleProjectIds);
+  const reservationWhere =
+    Array.isArray(accessibleProjectIds)
+      ? { OR: [{ projectId: { in: accessibleProjectIds } }, { projectId: null }] }
+      : {};
+  const reservations = await prisma.stockReservation.findMany({
+    where: reservationWhere,
+    include: {
+      item: { select: { sku: true, name: true, baseUom: true } },
+      warehouse: { select: { code: true, name: true } },
+      project: { select: { code: true } },
+    },
+    orderBy: { createdAt: "desc" },
+    take: 100,
+  });
   const role = session?.user.role ?? "";
   const canOverrideBoq = role === "DIRECTOR";
   const canManageWarehouse = role === "DIRECTOR" || role === "WAREHOUSE";
@@ -60,9 +78,38 @@ export default async function WarehousePage() {
     itemType: it.itemType,
     standardCost: it.standardCost,
     listPrice: it.listPrice,
+    minStock: it.minStock,
+    maxStock: it.maxStock,
     packUomName: it.uomConversions[0]?.uomName ?? null,
     packFactorToBase: it.uomConversions[0]?.factorToBase ?? null,
   }));
+
+  const onHandByItem = new Map<string, number>();
+  for (const b of balances) {
+    onHandByItem.set(b.itemId, (onHandByItem.get(b.itemId) ?? 0) + b.onHandBaseQty);
+  }
+  const lowStockRows = items
+    .filter((it) => it.minStock > 0 && (onHandByItem.get(it.id) ?? 0) < it.minStock)
+    .map((it) => ({
+      id: it.id,
+      sku: it.sku,
+      name: it.name,
+      baseUom: it.baseUom,
+      onHand: onHandByItem.get(it.id) ?? 0,
+      minStock: it.minStock,
+      maxStock: it.maxStock,
+    }));
+  const overStockRows = items
+    .filter((it) => it.maxStock > 0 && (onHandByItem.get(it.id) ?? 0) > it.maxStock)
+    .map((it) => ({
+      id: it.id,
+      sku: it.sku,
+      name: it.name,
+      baseUom: it.baseUom,
+      onHand: onHandByItem.get(it.id) ?? 0,
+      minStock: it.minStock,
+      maxStock: it.maxStock,
+    }));
 
   const itemById = new Map(items.map((i) => [i.id, i]));
   const projectById = new Map(projects.map((p) => [p.id, p]));
@@ -137,6 +184,8 @@ export default async function WarehousePage() {
       inputUom: l.inputUom,
       baseQty: l.baseQty,
       totalCost: l.totalCost,
+      lotNo: l.lotNo,
+      serialListJson: l.serialListJson,
     })),
   }));
 
@@ -154,8 +203,171 @@ export default async function WarehousePage() {
         </p>
       </div>
 
+      {lowStockRows.length > 0 && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800">
+          <p className="font-bold">⚠ Cảnh báo tồn dưới mức tối thiểu ({lowStockRows.length} vật tư)</p>
+          <ul className="mt-1.5 grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
+            {lowStockRows.slice(0, 9).map((r) => (
+              <li key={r.id} className="rounded-lg border border-rose-200 bg-white/70 px-2.5 py-1.5">
+                <span className="font-mono font-bold">{r.sku}</span> — {r.name}: còn{" "}
+                <strong>{formatNumber(r.onHand)} {r.baseUom}</strong> / min {formatNumber(r.minStock)} {r.baseUom}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <SectionTabs
         tabs={[
+          {
+            id: "alerts",
+            label: `Giữ chỗ & Cảnh báo (${reservations.filter((r) => r.status === "ACTIVE").length})`,
+            content: (
+              <div className="space-y-4">
+                <div className="grid gap-4 lg:grid-cols-2">
+                  <section className="rounded-xl border border-slate-200 bg-white p-4">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <div>
+                        <h2 className="text-sm font-semibold text-slate-900">Giữ chỗ tồn kho ({reservations.filter((r) => r.status === "ACTIVE").length} đang hiệu lực)</h2>
+                        <p className="text-[11px] text-slate-500">Giữ chỗ làm giảm tồn khả dụng (onHand − reserved) cho xuất kho/giữ chỗ khác.</p>
+                      </div>
+                      {canManageWarehouse && (
+                        <EditModalButton
+                          title="Giữ chỗ tồn kho"
+                          action={createReservationAction}
+                          fields={[
+                            {
+                              name: "itemId",
+                              label: "Vật tư *",
+                              type: "select",
+                              options: items.map((it) => ({ value: it.id, label: `${it.sku} — ${it.name}` })),
+                              required: true,
+                              fullWidth: true,
+                            },
+                            {
+                              name: "warehouseId",
+                              label: "Kho *",
+                              type: "select",
+                              options: warehouses.map((w) => ({ value: w.id, label: `${w.code} — ${w.name}` })),
+                              required: true,
+                              fullWidth: true,
+                            },
+                            {
+                              name: "projectId",
+                              label: "Dự án (nếu giữ cho dự án)",
+                              type: "select",
+                              options: [
+                                { value: "", label: "Không gắn dự án" },
+                                ...projects.map((p) => ({ value: p.id, label: `${p.code} — ${p.name}` })),
+                              ],
+                              fullWidth: true,
+                            },
+                            { name: "qty", label: "Số lượng giữ (đơn vị gốc) *", type: "number", min: 0.0001, step: "any", required: true },
+                            { name: "note", label: "Ghi chú", fullWidth: true },
+                          ]}
+                          triggerLabel="+ Giữ chỗ"
+                          triggerClassName="rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800"
+                          submitLabel="Giữ chỗ"
+                          showIcon={false}
+                        />
+                      )}
+                    </div>
+                    <div className="overflow-x-auto rounded-lg border border-slate-200">
+                      <table className="w-full min-w-[560px] text-left text-xs">
+                        <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
+                          <tr>
+                            <th className="px-2.5 py-2">Số phiếu</th>
+                            <th className="px-2.5 py-2">Vật tư</th>
+                            <th className="px-2.5 py-2">Kho / Dự án</th>
+                            <th className="px-2.5 py-2 text-right">SL</th>
+                            <th className="px-2.5 py-2">Trạng thái</th>
+                            <th className="px-2.5 py-2 text-right">Thao tác</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {reservations.length === 0 && (
+                            <tr><td colSpan={6} className="px-3 py-5 text-center text-slate-500">Chưa có phiếu giữ chỗ nào.</td></tr>
+                          )}
+                          {reservations.map((r) => (
+                            <tr key={r.id}>
+                              <td className="px-2.5 py-2 font-mono font-semibold text-slate-800">{r.reservationNo}</td>
+                              <td className="px-2.5 py-2">
+                                <span className="font-mono text-[10px] font-bold text-emerald-700">{r.item.sku}</span> {r.item.name}
+                              </td>
+                              <td className="px-2.5 py-2 text-slate-600">
+                                {r.warehouse.code}{r.project ? ` · ${r.project.code}` : ""}
+                                <p className="text-[10px] text-slate-400">{formatDateVi(r.createdAt)} · {r.createdBy}</p>
+                              </td>
+                              <td className="px-2.5 py-2 text-right tabular-nums">{formatNumber(r.qty)} {r.item.baseUom}</td>
+                              <td className="px-2.5 py-2">
+                                <span
+                                  className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                                    r.status === "ACTIVE"
+                                      ? "border-amber-200 bg-amber-50 text-amber-700"
+                                      : r.status === "RELEASED"
+                                        ? "border-slate-200 bg-slate-50 text-slate-600"
+                                        : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                  }`}
+                                >
+                                  {r.status === "ACTIVE" ? "Đang giữ" : r.status === "RELEASED" ? "Đã giải phóng" : "Đã xuất"}
+                                </span>
+                              </td>
+                              <td className="px-2.5 py-2 text-right">
+                                {r.status === "ACTIVE" && canManageWarehouse && (
+                                  <ActionButton
+                                    action={releaseReservationAction}
+                                    fields={{ id: r.id }}
+                                    label="Giải phóng"
+                                    confirmText={`Giải phóng giữ chỗ ${r.reservationNo} (${r.qty} ${r.item.baseUom})?`}
+                                    className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+                                  />
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+
+                  <section className="rounded-xl border border-slate-200 bg-white p-4">
+                    <h2 className="mb-2 text-sm font-semibold text-slate-900">Cảnh báo tồn kho (Min / Max)</h2>
+                    <div className="space-y-2 text-xs">
+                      <div>
+                        <p className="mb-1 font-semibold text-rose-700">Dưới mức tối thiểu ({lowStockRows.length})</p>
+                        {lowStockRows.length === 0 ? (
+                          <p className="text-slate-500">Không có vật tư nào dưới min.</p>
+                        ) : (
+                          <ul className="space-y-1">
+                            {lowStockRows.map((r) => (
+                              <li key={r.id} className="rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-rose-800">
+                                <span className="font-mono font-bold">{r.sku}</span> {r.name}: còn {formatNumber(r.onHand)} {r.baseUom} / min {formatNumber(r.minStock)}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                      <div>
+                        <p className="mb-1 font-semibold text-amber-700">Vượt mức tối đa ({overStockRows.length})</p>
+                        {overStockRows.length === 0 ? (
+                          <p className="text-slate-500">Không có vật tư nào vượt max.</p>
+                        ) : (
+                          <ul className="space-y-1">
+                            {overStockRows.map((r) => (
+                              <li key={r.id} className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-amber-800">
+                                <span className="font-mono font-bold">{r.sku}</span> {r.name}: còn {formatNumber(r.onHand)} {r.baseUom} / max {formatNumber(r.maxStock)}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-500">Cấu hình min/max trong tab “Danh mục &amp; Kho” → nút Sửa vật tư. Khi xuất kho làm tồn dưới min, hệ thống tự gửi thông báo cho Giám đốc &amp; Thủ kho.</p>
+                    </div>
+                  </section>
+                </div>
+              </div>
+            ),
+          },
           {
             id: "stock",
             label: `Tồn kho (${stockRows.length})`,

@@ -8,6 +8,7 @@ import { computeProjectBoqAllowance } from "@/lib/boq";
 import { getAveragePurchaseCosts } from "@/lib/costing";
 import { prisma } from "@/lib/db";
 import { nextDocNo } from "@/lib/doc-number";
+import { notifyRoles } from "@/lib/notifications";
 import { canAccessProject, getProjectMemberRole } from "@/lib/project-access";
 import { isSafeUploadPath } from "@/lib/storage";
 import {
@@ -613,6 +614,15 @@ export async function createDailySiteReportAction(formData: FormData) {
     };
   }
 
+  if (!autoApprove) {
+    await notifyRoles(["DIRECTOR"], {
+      title: "Nhật ký thi công (DSR) chờ duyệt",
+      message: `${user.name} vừa gửi DSR ngày ${parsedDate.toLocaleDateString("vi-VN")} — ${workLogs.length} công tác, ${uniqueWorkerIds.length} thợ. Cần duyệt để ghi nhận tiến độ & chi phí vào P&L.`,
+      link: "/site-work",
+      level: "WARNING",
+    });
+  }
+
   revalidatePath("/");
   revalidatePath("/site-work");
   revalidatePath("/workforce");
@@ -868,6 +878,90 @@ export async function reopenDailySiteReportAction(formData: FormData) {
   return { ok: true };
 }
 
+export async function updateTimesheetAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "ACCOUNTING", "PM_SITE"]);
+  if (!user) return { ok: false, error: ACCESS_DENIED_MESSAGE };
+  const parsed = z
+    .object({
+      id: z.string().min(1, "Thiếu dòng chấm công"),
+      shift: z.enum(["FULL_DAY", "MORNING", "AFTERNOON"]),
+      workUnits: z.coerce.number().min(0.5, "Công tối thiểu 0.5").max(3, "Công tối đa 3"),
+      overtimeHours: z.coerce.number().min(0, "Tăng ca không được âm").max(24),
+      siteAllowanceAmount: z.coerce.number().min(0, "Phụ cấp không được âm"),
+      note: z.string().trim().max(300).optional(),
+    })
+    .safeParse({
+      id: formData.get("id"),
+      shift: formData.get("shift"),
+      workUnits: formData.get("workUnits"),
+      overtimeHours: formData.get("overtimeHours") ?? 0,
+      siteAllowanceAmount: formData.get("siteAllowanceAmount") ?? 0,
+      note: formData.get("note") || undefined,
+    });
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Dữ liệu chấm công không hợp lệ" };
+  }
+  const d = parsed.data;
+  const ts = await prisma.laborTimesheet.findUnique({
+    where: { id: d.id },
+    include: { worker: true, dsr: { select: { status: true, reportNo: true } }, project: { select: { code: true } } },
+  });
+  if (!ts) return { ok: false, error: "Không tìm thấy dòng chấm công" };
+  if (!(await canAccessProject(user, ts.projectId))) {
+    return { ok: false, error: "Bạn chưa được phân công vào dự án này." };
+  }
+  if (ts.settlementId) {
+    return { ok: false, error: "Chấm công đã được quyết toán lương — không thể sửa." };
+  }
+  if (ts.dsr?.status === "APPROVED" && !["DIRECTOR", "ACCOUNTING"].includes(user.role)) {
+    return { ok: false, error: "Chỉ Giám đốc hoặc Kế toán được sửa chấm công thuộc DSR đã duyệt." };
+  }
+  const period = ts.workDate.toISOString().slice(0, 7);
+  const payrollLock = await prisma.payrollLock.findUnique({ where: { period } });
+  if (payrollLock) {
+    return { ok: false, error: `Kỳ lương ${period} đã bị khóa — không thể sửa chấm công.` };
+  }
+  const effectiveUnits = d.shift === "FULL_DAY" ? d.workUnits : 0.5;
+  const newCost = calculateLaborDayCost({
+    workerType: ts.worker.workerType,
+    monthlyBaseSalary: ts.worker.monthlyBaseSalary,
+    dailyWageRate: ts.worker.dailyWageRate,
+    workUnits: effectiveUnits,
+    overtimeHours: d.overtimeHours,
+    siteAllowanceAmount: d.siteAllowanceAmount,
+  });
+  await prisma.laborTimesheet.update({
+    where: { id: ts.id },
+    data: {
+      shift: d.shift,
+      workUnits: effectiveUnits,
+      overtimeHours: d.overtimeHours,
+      siteAllowanceAmount: d.siteAllowanceAmount,
+      computedLaborCost: newCost,
+      assignedWorkNote: d.note || null,
+      approvedBy: ts.dsr?.status === "APPROVED" ? (ts.approvedBy ?? user.name) : ts.approvedBy,
+    },
+  });
+  await writeAudit({
+    actor: user,
+    action: "TIMESHEET_UPDATED",
+    entityType: "LABOR_TIMESHEET",
+    entityId: ts.id,
+    projectId: ts.projectId,
+    summary: `${user.name} sửa chấm công ${ts.worker.fullName} ngày ${ts.workDate.toLocaleDateString("vi-VN")} (${ts.project.code}${ts.dsr ? ` · ${ts.dsr.reportNo}` : ""}): ${ts.workUnits} → ${effectiveUnits} công, tăng ca ${d.overtimeHours}h, phụ cấp ${Math.round(d.siteAllowanceAmount).toLocaleString("vi-VN")} đ, lương ${Math.round(ts.computedLaborCost).toLocaleString("vi-VN")} → ${Math.round(newCost).toLocaleString("vi-VN")} đ`,
+    metadata: {
+      before: { shift: ts.shift, workUnits: ts.workUnits, overtimeHours: ts.overtimeHours, siteAllowanceAmount: ts.siteAllowanceAmount, computedLaborCost: ts.computedLaborCost },
+      after: { shift: d.shift, workUnits: effectiveUnits, overtimeHours: d.overtimeHours, siteAllowanceAmount: d.siteAllowanceAmount, computedLaborCost: newCost },
+    },
+  });
+  revalidatePath("/site-work");
+  revalidatePath("/workforce");
+  revalidatePath("/payroll");
+  revalidatePath("/");
+  revalidatePath(`/projects/${ts.projectId}`);
+  return { ok: true };
+}
+
 export async function deleteDailySiteReportAction(formData: FormData) {
   const user = await requireRole(["DIRECTOR", "PM_SITE"]);
   if (!user) {
@@ -965,6 +1059,8 @@ const stockMoveSchema = z.object({
   inputUom: z.string().min(1),
   factorToBase: z.coerce.number().positive().default(1),
   notes: z.string().optional(),
+  lotNo: z.string().trim().max(80).optional(),
+  serialList: z.string().trim().max(500).optional(),
 });
 
 class StockValidationError extends Error {}
@@ -986,6 +1082,8 @@ export async function createStockMovementAction(formData: FormData) {
     inputUom: formData.get("inputUom"),
     factorToBase: formData.get("factorToBase"),
     notes: formData.get("notes") || undefined,
+    lotNo: formData.get("lotNo") || undefined,
+    serialList: formData.get("serialList") || undefined,
   });
 
   if (!parsed.success) {
@@ -1021,7 +1119,20 @@ export async function createStockMovementAction(formData: FormData) {
     inputUom: string;
     baseQty: number;
     fallbackCost: number;
+    lotNo: string | null;
+    serialListJson: string | null;
   }> = [];
+  const parsedSerialList = data.serialList
+    ? Array.from(
+        new Set(
+          data.serialList
+            .split(/[,\n;]+/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+        )
+      )
+    : [];
+  const serialListJson = parsedSerialList.length > 0 ? JSON.stringify(parsedSerialList) : null;
 
   if (item.itemType === "KIT" && item.kitComponents.length > 0) {
     for (const comp of item.kitComponents) {
@@ -1033,6 +1144,8 @@ export async function createStockMovementAction(formData: FormData) {
         inputUom: comp.uom,
         baseQty: compQty,
         fallbackCost: comp.componentItem.standardCost,
+        lotNo: data.lotNo || null,
+        serialListJson: comp.componentItem.trackSerial ? serialListJson : null,
       });
     }
   } else {
@@ -1043,6 +1156,8 @@ export async function createStockMovementAction(formData: FormData) {
       inputUom: data.inputUom,
       baseQty,
       fallbackCost: item.standardCost,
+      lotNo: data.lotNo || null,
+      serialListJson: item.trackSerial ? serialListJson : null,
     });
   }
 
@@ -1074,6 +1189,8 @@ export async function createStockMovementAction(formData: FormData) {
           baseQty: l.baseQty,
           unitCostAtPosting: unitCost,
           totalCost: l.baseQty * unitCost,
+          lotNo: l.lotNo,
+          serialListJson: l.serialListJson,
         };
       });
 
@@ -1210,6 +1327,37 @@ export async function createStockMovementAction(formData: FormData) {
       return { ok: false, error: err.message };
     }
     throw err;
+  }
+
+  // Cảnh báo tồn dưới mức tối thiểu (không chặn nghiệp vụ nếu bước cảnh báo lỗi)
+  try {
+    const itemIds = Array.from(new Set(rawLines.map((l) => l.itemId)));
+    const trackedItems = await prisma.item.findMany({
+      where: { id: { in: itemIds }, minStock: { gt: 0 } },
+      select: { id: true, sku: true, name: true, baseUom: true, minStock: true, maxStock: true },
+    });
+    if (trackedItems.length > 0) {
+      const balances = await prisma.stockBalance.findMany({
+        where: { itemId: { in: trackedItems.map((it) => it.id) } },
+      });
+      const today = new Date().toISOString().slice(0, 10);
+      for (const tracked of trackedItems) {
+        const totalOnHand = balances
+          .filter((b) => b.itemId === tracked.id)
+          .reduce((s, b) => s + b.onHandBaseQty, 0);
+        if (totalOnHand < tracked.minStock) {
+          await notifyRoles(["DIRECTOR", "WAREHOUSE"], {
+            title: `Tồn kho dưới mức tối thiểu: ${tracked.sku}`,
+            message: `${tracked.name} còn ${Math.round(totalOnHand * 100) / 100} ${tracked.baseUom}, dưới mức tối thiểu ${tracked.minStock} ${tracked.baseUom}.`,
+            link: "/warehouse",
+            level: "WARNING",
+            dedupeKey: `LOW_STOCK:${tracked.id}:${today}`,
+          });
+        }
+      }
+    }
+  } catch (alertError) {
+    console.error("[low-stock] Không kiểm tra được cảnh báo tồn kho:", alertError);
   }
 
   revalidatePath("/");

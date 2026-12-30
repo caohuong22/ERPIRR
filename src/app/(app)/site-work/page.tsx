@@ -130,7 +130,10 @@ export default async function SiteWorkPage() {
             </button>
           </form>
         </div>
-        <TimesheetsGrid rows={timesheetRows} />
+        <TimesheetsGrid
+          rows={timesheetRows}
+          canEdit={["DIRECTOR", "ACCOUNTING", "PM_SITE"].includes(role)}
+        />
       </section>
 
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
@@ -163,6 +166,14 @@ export default async function SiteWorkPage() {
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
                   <div>
                     <span className="font-bold text-slate-900">{dsr.reportNo}</span>{" "}
+                    <a
+                      href={`/print/dsr/${dsr.id}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="ml-1 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+                    >
+                      In DSR
+                    </a>{" "}
                     <span className="text-sm text-slate-600">
                       • {dsr.project.code} — {dsr.project.name}
                     </span>

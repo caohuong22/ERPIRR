@@ -7,6 +7,7 @@ import { writeAudit } from "@/lib/audit";
 import { recalculateBoqVersionTotals } from "@/lib/boq";
 import { prisma } from "@/lib/db";
 import { nextDocNo } from "@/lib/doc-number";
+import { notifyRoles } from "@/lib/notifications";
 import { calculateEffectiveBoqQty } from "@/lib/domain/irrigation-math";
 import { canAccessProject } from "@/lib/project-access";
 
@@ -401,6 +402,12 @@ export async function submitBoqVersionAction(formData: FormData) {
     summary: `${user.name} trình duyệt BOQ v${version.versionNo} — ${version.title} (tổng bán ${Math.round(version.totalSellAfterTax).toLocaleString("vi-VN")} đ)`,
     metadata: { versionNo: version.versionNo, totalSellAfterTax: version.totalSellAfterTax, totalCost: version.totalCost },
   });
+  await notifyRoles(["DIRECTOR"], {
+    title: `BOQ v${version.versionNo} chờ duyệt`,
+    message: `${user.name} trình duyệt BOQ "${version.title}" — tổng bán ${Math.round(version.totalSellAfterTax).toLocaleString("vi-VN")} đ.`,
+    link: `/projects/${version.projectId}`,
+    level: "WARNING",
+  });
   revalidateProjectPaths(version.projectId);
   return done;
 }
@@ -447,6 +454,12 @@ export async function approveBoqVersionAction(formData: FormData) {
   } catch (error) {
     return err(error instanceof Error ? error.message : "Không duyệt được BOQ");
   }
+  await notifyRoles(["PM_SITE", "DESIGN", "ACCOUNTING"], {
+    title: `BOQ v${version.versionNo} đã được duyệt`,
+    message: `Giám đốc đã duyệt & khóa BOQ "${version.title}" — các chỉnh sửa BOQ trực tiếp bị khóa.`,
+    link: `/projects/${version.projectId}`,
+    level: "SUCCESS",
+  });
   revalidateProjectPaths(version.projectId);
   return done;
 }

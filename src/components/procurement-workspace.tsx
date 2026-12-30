@@ -15,6 +15,7 @@ import {
   receivePurchaseOrderPartialAction,
   updateSupplierAction,
   updateSupplierInvoiceAction,
+  voidSupplierPaymentAction,
 } from "@/app/procurement-actions";
 import { ActionButton, EditModalButton } from "@/components/edit-modal";
 import { SmartGrid, type SmartGridColumn } from "@/components/smart-grid";
@@ -96,11 +97,20 @@ export interface InvoiceGridRow {
   projectCode: string;
   poNo: string | null;
   amount: number;
+  vatRate: number;
+  vatAmount: number;
   paidAmount: number;
   outstanding: number;
   dueDate: string | null;
   status: string;
   notes: string | null;
+  payments: Array<{
+    id: string;
+    paymentNo: string;
+    amount: number;
+    paidAt: string;
+    createdBy: string;
+  }>;
 }
 
 function ReceivePartialForm({
@@ -272,6 +282,7 @@ export function ProcurementWorkspace({
   const [invPoId, setInvPoId] = useState("");
   const [invNo, setInvNo] = useState("");
   const [invAmount, setInvAmount] = useState("");
+  const [invVatRate, setInvVatRate] = useState("8");
   const [invDueDate, setInvDueDate] = useState("");
   const [invNotes, setInvNotes] = useState("");
 
@@ -284,6 +295,7 @@ export function ProcurementWorkspace({
     if (invPoId) fd.set("poId", invPoId);
     fd.set("invoiceNo", invNo);
     fd.set("amount", invAmount);
+    fd.set("vatRate", invVatRate);
     if (invDueDate) fd.set("dueDate", invDueDate);
     if (invNotes) fd.set("notes", invNotes);
     startTransition(async () => {
@@ -294,6 +306,7 @@ export function ProcurementWorkspace({
         setInvAmount("");
         setInvNotes("");
         setInvDueDate("");
+        setInvVatRate("8");
         setFormTab("NONE");
       } else {
         setMessage({ tone: "err", text: res.error ?? "Không ghi nhận được hóa đơn NCC" });
@@ -773,7 +786,21 @@ export function ProcurementWorkspace({
                 </select>
                 <div className="grid grid-cols-2 gap-2">
                   <input value={invNo} onChange={(e) => setInvNo(e.target.value)} required placeholder="Số hóa đơn NCC *" className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs" />
-                  <input value={invAmount} onChange={(e) => setInvAmount(e.target.value)} type="number" min="1" step="1" required placeholder="Số tiền (VNĐ) *" className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs" />
+                  <input value={invAmount} onChange={(e) => setInvAmount(e.target.value)} type="number" min="1" step="1" required placeholder="Tổng tiền gồm VAT (VNĐ) *" className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs" />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                    <span className="shrink-0 text-slate-500">VAT</span>
+                    <select value={invVatRate} onChange={(e) => setInvVatRate(e.target.value)} className="w-full bg-transparent text-xs">
+                      <option value="0">0%</option>
+                      <option value="5">5%</option>
+                      <option value="8">8%</option>
+                      <option value="10">10%</option>
+                    </select>
+                  </label>
+                  <p className="self-center text-[11px] text-slate-500">
+                    VAT được tách từ tổng tiền hóa đơn để lên báo cáo thuế GTGT.
+                  </p>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <select value={invProjectId} onChange={(e) => setInvProjectId(e.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs">
@@ -985,7 +1012,19 @@ export function ProcurementWorkspace({
                     hiddenFields={{ id: r.id }}
                     fields={[
                       { name: "invoiceNo", label: "Số hóa đơn *", defaultValue: r.invoiceNo, required: true },
-                      { name: "amount", label: "Giá trị hóa đơn (VNĐ) *", type: "number", min: 0, defaultValue: r.amount, required: true },
+                      { name: "amount", label: "Tổng giá trị hóa đơn gồm VAT (VNĐ) *", type: "number", min: 0, defaultValue: r.amount, required: true },
+                      {
+                        name: "vatRate",
+                        label: "Thuế suất GTGT (%)",
+                        type: "select",
+                        defaultValue: String(Math.round(r.vatRate * 100)),
+                        options: [
+                          { value: "0", label: "0%" },
+                          { value: "5", label: "5%" },
+                          { value: "8", label: "8%" },
+                          { value: "10", label: "10%" },
+                        ],
+                      },
                       { name: "dueDate", label: "Hạn thanh toán", type: "date", defaultValue: r.dueDate ? r.dueDate.slice(0, 10) : "" },
                       { name: "notes", label: "Ghi chú", type: "textarea", defaultValue: r.notes ?? "", fullWidth: true },
                     ]}
@@ -1031,8 +1070,34 @@ export function ProcurementWorkspace({
                 <dd className="font-medium text-slate-800">{formatDateVN(r.dueDate)}</dd>
               </div>
               <div>
+                <dt className="text-slate-500">Thuế GTGT ({Math.round(r.vatRate * 100)}%)</dt>
+                <dd className="font-medium text-slate-800">{formatVnd(r.vatAmount)}</dd>
+              </div>
+              <div>
                 <dt className="text-slate-500">Ghi chú</dt>
                 <dd className="font-medium text-slate-800">{r.notes || "—"}</dd>
+              </div>
+              <div className="col-span-2 space-y-2 rounded-lg border border-slate-200 bg-white p-3">
+                <p className="font-semibold text-slate-700">Lịch sử thanh toán ({r.payments.length})</p>
+                {r.payments.length === 0 && (
+                  <p className="text-slate-500">Chưa có phiếu thanh toán nào.</p>
+                )}
+                {r.payments.map((p) => (
+                  <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-100 bg-slate-50 px-2.5 py-1.5">
+                    <span className="text-slate-700">
+                      <strong className="font-mono">{p.paymentNo}</strong> · {formatVnd(p.amount)} · {formatDateVN(p.paidAt)} · {p.createdBy}
+                    </span>
+                    {canPayInvoice && (
+                      <ActionButton
+                        action={voidSupplierPaymentAction}
+                        fields={{ id: p.id }}
+                        label="Huỷ phiếu"
+                        confirmText={`Huỷ phiếu thanh toán ${p.paymentNo} (${formatVnd(p.amount)})? Công nợ hóa đơn ${r.invoiceNo} sẽ tăng lại tương ứng và dòng tiền chi dự án sẽ bị xoá.`}
+                        className="rounded-full border border-rose-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-50"
+                      />
+                    )}
+                  </div>
+                ))}
               </div>
             </dl>
           )}

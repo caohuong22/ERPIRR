@@ -49,6 +49,12 @@ export interface WorkerGridRow {
   monthlyBaseSalary: number;
   dailyWageRate: number;
   defaultSiteAllowance: number;
+  contractNo?: string | null;
+  contractType?: string;
+  contractStartDate?: string | null;
+  contractEndDate?: string | null;
+  insuranceSalary?: number;
+  dependentCount?: number;
   totalUnits: number;
   totalCost: number;
   timesheetCount: number;
@@ -79,6 +85,12 @@ function toWorkerEditData(r: WorkerGridRow) {
     monthlyBaseSalary: r.monthlyBaseSalary,
     dailyWageRate: r.dailyWageRate,
     defaultSiteAllowance: r.defaultSiteAllowance,
+    contractNo: r.contractNo ?? null,
+    contractType: r.contractType ?? "INDEFINITE",
+    contractStartDate: r.contractStartDate ?? null,
+    contractEndDate: r.contractEndDate ?? null,
+    insuranceSalary: r.insuranceSalary ?? 0,
+    dependentCount: r.dependentCount ?? 0,
   };
 }
 

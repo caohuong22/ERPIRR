@@ -299,6 +299,28 @@ export function StockMovementForm({
           />
         </div>
 
+        <div>
+          <label className="mb-1 block text-xs font-medium text-slate-700">
+            Số lô (Lot)
+          </label>
+          <input
+            name="lotNo"
+            placeholder="VD: LOT-2026-12"
+            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          />
+        </div>
+
+        <div>
+          <label className="mb-1 block text-xs font-medium text-slate-700">
+            Serial (nếu vật tư theo dõi serial)
+          </label>
+          <input
+            name="serialList"
+            placeholder="SN001, SN002, ..."
+            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          />
+        </div>
+
         <div className="sm:col-span-2">
           <label className="mb-1 block text-xs font-medium text-slate-700">
             Ghi chú

@@ -1,4 +1,10 @@
 import { redirect } from "next/navigation";
+import {
+  BankReconciliationPanel,
+  FinancialStatementsPanel,
+  LedgerPanel,
+  VatPanel,
+} from "@/components/accounting-panels";
 import { ExportTableButton } from "@/components/export-table-button";
 import { SectionTabs } from "@/components/section-tabs";
 import { getSession } from "@/lib/auth";
@@ -457,6 +463,26 @@ export default async function ReportsPage() {
                 </p>
               </div>
             ),
+          },
+          {
+            id: "ledger",
+            label: "Nhật ký chung & Số dư TK",
+            content: <LedgerPanel />,
+          },
+          {
+            id: "financials",
+            label: "Báo cáo tài chính",
+            content: <FinancialStatementsPanel />,
+          },
+          {
+            id: "vat",
+            label: "Thuế GTGT",
+            content: <VatPanel />,
+          },
+          {
+            id: "bank",
+            label: "Đối chiếu ngân hàng",
+            content: <BankReconciliationPanel />,
           },
           {
             id: "budget",

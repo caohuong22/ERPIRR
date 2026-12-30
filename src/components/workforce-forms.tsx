@@ -210,6 +210,62 @@ export function WorkforceForms({ projects, workers }: WorkforceFormsProps) {
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Số hợp đồng lao động
+              </label>
+              <input
+                name="contractNo"
+                placeholder="VD: HĐLĐ-2026-001"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Loại hợp đồng
+              </label>
+              <select
+                name="contractType"
+                defaultValue="INDEFINITE"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              >
+                <option value="PROBATION">Thử việc</option>
+                <option value="FIXED">Xác định thời hạn</option>
+                <option value="INDEFINITE">Không xác định thời hạn</option>
+                <option value="SEASONAL">Thời vụ</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Lương đóng BHXH (VNĐ/tháng)
+              </label>
+              <input
+                name="insuranceSalary"
+                type="number"
+                min={0}
+                step="1"
+                defaultValue="0"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Người phụ thuộc (TNCN)
+              </label>
+              <input
+                name="dependentCount"
+                type="number"
+                min={0}
+                max={20}
+                step="1"
+                defaultValue="0"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
           </div>
 
           <div className="mt-4 flex justify-end gap-2">

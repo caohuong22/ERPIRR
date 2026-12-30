@@ -94,6 +94,12 @@ describe("updateWorkerAction", () => {
         monthlyBaseSalary: 15_000_000,
         dailyWageRate: 0,
         defaultSiteAllowance: 150_000,
+        contractNo: null,
+        contractType: "INDEFINITE",
+        contractStartDate: null,
+        contractEndDate: null,
+        insuranceSalary: 0,
+        dependentCount: 0,
       },
     });
     expect(writeAuditMock).toHaveBeenCalledTimes(1);

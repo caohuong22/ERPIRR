@@ -7,7 +7,14 @@ import { writeAudit } from "@/lib/audit";
 import { computeProjectBoqAllowance } from "@/lib/boq";
 import { prisma } from "@/lib/db";
 import { nextDocNo } from "@/lib/doc-number";
+import { notifyRoles } from "@/lib/notifications";
 import { canAccessProject } from "@/lib/project-access";
+
+function calcInvoiceVat(amount: number, vatRatePercent: number) {
+  const rate = Math.max(0, vatRatePercent) / 100;
+  const vatAmount = rate > 0 ? Math.round(amount - amount / (1 + rate)) : 0;
+  return { vatRate: rate, vatAmount };
+}
 
 function revalidateProcurement(projectId?: string | null) {
   revalidatePath("/procurement");
@@ -586,6 +593,7 @@ const supplierInvoiceSchema = z.object({
   projectId: z.string().optional(),
   invoiceNo: z.string().trim().min(2, "Nhập số hóa đơn/NCC").max(60),
   amount: z.coerce.number().positive("Số tiền hóa đơn phải > 0"),
+  vatRate: z.coerce.number().min(0).max(30).default(0),
   dueDate: z.string().optional(),
   notes: z.string().optional(),
 });
@@ -600,6 +608,7 @@ export async function createSupplierInvoiceAction(formData: FormData) {
     projectId: formData.get("projectId") || undefined,
     invoiceNo: formData.get("invoiceNo"),
     amount: formData.get("amount"),
+    vatRate: formData.get("vatRate") ?? 0,
     dueDate: formData.get("dueDate") || undefined,
     notes: formData.get("notes") || undefined,
   });
@@ -631,6 +640,7 @@ export async function createSupplierInvoiceAction(formData: FormData) {
       return { ok: false as const, error: "Hạn thanh toán không hợp lệ" };
     }
   }
+  const vat = calcInvoiceVat(d.amount, d.vatRate);
   try {
     const invoice = await prisma.purchaseInvoice.create({
       data: {
@@ -639,6 +649,8 @@ export async function createSupplierInvoiceAction(formData: FormData) {
         poId: d.poId || null,
         projectId: effectiveProjectId,
         amount: d.amount,
+        vatRate: vat.vatRate,
+        vatAmount: vat.vatAmount,
         dueDate,
         notes: d.notes?.trim() || null,
         status: "UNPAID",
@@ -652,7 +664,13 @@ export async function createSupplierInvoiceAction(formData: FormData) {
       entityId: invoice.id,
       projectId: effectiveProjectId,
       summary: `${user.name} ghi nhận công nợ NCC ${supplier.name} — HĐ ${invoice.invoiceNo}: ${Math.round(d.amount).toLocaleString("vi-VN")} đ`,
-      metadata: { invoiceNo: d.invoiceNo, supplier: supplier.name, amount: d.amount, poId: d.poId ?? null },
+      metadata: { invoiceNo: d.invoiceNo, supplier: supplier.name, amount: d.amount, vatAmount: vat.vatAmount, poId: d.poId ?? null },
+    });
+    await notifyRoles(["ACCOUNTING"], {
+      title: `Hóa đơn NCC ${d.invoiceNo} mới`,
+      message: `${supplier.name} — ${Math.round(d.amount).toLocaleString("vi-VN")} đ${vat.vatAmount > 0 ? ` (VAT ${Math.round(vat.vatAmount).toLocaleString("vi-VN")} đ)` : ""}. Hạn thanh toán cần theo dõi.`,
+      link: "/reports",
+      level: "INFO",
     });
     revalidateProcurement(effectiveProjectId);
     return { ok: true as const, message: `Đã ghi nhận hóa đơn NCC ${d.invoiceNo} — ${Math.round(d.amount).toLocaleString("vi-VN")} đ` };
@@ -749,6 +767,69 @@ export async function paySupplierInvoiceAction(formData: FormData) {
   };
 }
 
+export async function voidSupplierPaymentAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "ACCOUNTING"]);
+  if (!user) return { ok: false as const, error: ACCESS_DENIED_MESSAGE };
+  const id = String(formData.get("id") ?? "").trim();
+  if (!id) return { ok: false as const, error: "Thiếu phiếu thanh toán NCC cần huỷ" };
+  const sp = await prisma.supplierPayment.findUnique({
+    where: { id },
+    include: {
+      invoice: {
+        include: { supplier: true, po: { select: { projectId: true } } },
+      },
+    },
+  });
+  if (!sp) return { ok: false as const, error: "Không tìm thấy phiếu thanh toán NCC" };
+  const invoice = sp.invoice;
+  const effectiveProjectId = invoice.projectId ?? invoice.po?.projectId ?? null;
+  if (effectiveProjectId && !(await canAccessProject(user, effectiveProjectId))) {
+    return { ok: false as const, error: "Bạn chưa được phân công vào dự án này." };
+  }
+  const newPaid = Math.max(0, Math.round((invoice.paidAmount - sp.amount) * 100) / 100);
+  const newStatus =
+    newPaid >= invoice.amount - 0.01 ? "PAID" : newPaid > 0.009 ? "PARTIAL_PAID" : "UNPAID";
+  try {
+    await prisma.$transaction(async (tx) => {
+      await tx.purchaseInvoice.update({
+        where: { id: invoice.id },
+        data: { paidAmount: newPaid, status: newStatus },
+      });
+      await tx.payment.deleteMany({
+        where: {
+          referenceDocNo: sp.paymentNo,
+          direction: "OUTBOUND_AP",
+          targetType: "SUPPLIER",
+          ...(effectiveProjectId ? { projectId: effectiveProjectId } : {}),
+        },
+      });
+      await tx.supplierPayment.delete({ where: { id: sp.id } });
+      await writeAudit(
+        {
+          actor: user,
+          action: "SUPPLIER_PAYMENT_VOIDED",
+          entityType: "PURCHASE_INVOICE",
+          entityId: invoice.id,
+          projectId: effectiveProjectId,
+          summary: `${user.name} huỷ phiếu thanh toán ${sp.paymentNo} (${Math.round(sp.amount).toLocaleString("vi-VN")} đ) của HĐ ${invoice.invoiceNo} — công nợ còn ${Math.round(invoice.amount - newPaid).toLocaleString("vi-VN")} đ`,
+          metadata: {
+            paymentNo: sp.paymentNo,
+            invoiceNo: invoice.invoiceNo,
+            amount: sp.amount,
+            paidBefore: invoice.paidAmount,
+            paidAfter: newPaid,
+          },
+        },
+        tx
+      );
+    });
+  } catch (error) {
+    return { ok: false as const, error: error instanceof Error ? error.message : "Không huỷ được phiếu thanh toán" };
+  }
+  revalidateProcurement(effectiveProjectId);
+  return { ok: true as const, message: `Đã huỷ phiếu thanh toán ${sp.paymentNo} — HĐ ${invoice.invoiceNo} quay lại công nợ ${newStatus === "UNPAID" ? "chưa thanh toán" : newStatus === "PARTIAL_PAID" ? "thanh toán một phần" : "đã thanh toán"}` };
+}
+
 export async function updateSupplierAction(formData: FormData) {
   const user = await requireRole(["DIRECTOR", "WAREHOUSE"]);
   if (!user) return { ok: false as const, error: ACCESS_DENIED_MESSAGE };
@@ -830,6 +911,7 @@ export async function updateSupplierInvoiceAction(formData: FormData) {
       id: z.string().min(1, "Thiếu hóa đơn cần sửa"),
       invoiceNo: z.string().trim().min(1, "Nhập số hóa đơn").max(60),
       amount: z.coerce.number().positive("Giá trị hóa đơn phải > 0"),
+      vatRate: z.coerce.number().min(0).max(30).default(0),
       dueDate: z.string().optional(),
       notes: z.string().trim().optional(),
     })
@@ -837,6 +919,7 @@ export async function updateSupplierInvoiceAction(formData: FormData) {
       id: formData.get("id"),
       invoiceNo: formData.get("invoiceNo"),
       amount: formData.get("amount"),
+      vatRate: formData.get("vatRate") ?? 0,
       dueDate: formData.get("dueDate") || undefined,
       notes: formData.get("notes") || undefined,
     });
@@ -856,11 +939,14 @@ export async function updateSupplierInvoiceAction(formData: FormData) {
     dueDate = new Date(d.dueDate);
     if (Number.isNaN(dueDate.getTime())) return { ok: false as const, error: "Hạn thanh toán không hợp lệ" };
   }
+  const vat = calcInvoiceVat(d.amount, d.vatRate);
   await prisma.purchaseInvoice.update({
     where: { id: invoice.id },
     data: {
       invoiceNo: d.invoiceNo,
       amount: d.amount,
+      vatRate: vat.vatRate,
+      vatAmount: vat.vatAmount,
       dueDate,
       notes: d.notes || null,
       status: "UNPAID",

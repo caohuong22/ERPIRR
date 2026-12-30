@@ -919,3 +919,73 @@ export async function bulkRejectTransfersAction(formData: FormData) {
     "từ chối chuyển quỹ"
   );
 }
+
+export async function voidWalletTransactionAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "ACCOUNTING"]);
+  if (!user) return { ok: false as const, error: ACCESS_DENIED_MESSAGE };
+  const id = String(formData.get("id") ?? "").trim();
+  if (!id) return { ok: false as const, error: "Thiếu giao dịch ví cần huỷ" };
+  const txn = await prisma.walletTransaction.findUnique({
+    where: { id },
+    include: { wallet: { include: { user: { select: { name: true } } } } },
+  });
+  if (!txn) return { ok: false as const, error: "Không tìm thấy giao dịch ví" };
+  if (txn.voidedAt) return { ok: false as const, error: "Giao dịch này đã được huỷ trước đó" };
+  if (txn.refType === "VOID") {
+    return { ok: false as const, error: "Không thể huỷ bút toán hoàn tác giao dịch." };
+  }
+  const newBalance = Math.round((txn.wallet.balance - txn.amount) * 100) / 100;
+  if (newBalance < -0.009) {
+    return {
+      ok: false as const,
+      error: `Số dư ví ${txn.wallet.user.name} hiện tại ${Math.round(txn.wallet.balance).toLocaleString("vi-VN")} đ không đủ để hoàn tác giao dịch ${txn.txnNo} (${Math.round(txn.amount).toLocaleString("vi-VN")} đ).`,
+    };
+  }
+  let reversalNo = "";
+  try {
+    await prisma.$transaction(async (tx) => {
+      const claimed = await tx.walletTransaction.updateMany({
+        where: { id: txn.id, voidedAt: null },
+        data: { voidedAt: new Date(), voidedBy: user.name },
+      });
+      if (claimed.count !== 1) throw new Error("Giao dịch vừa được xử lý bởi người khác");
+      reversalNo = await nextDocNo(tx, "WT");
+      await tx.walletTransaction.create({
+        data: {
+          txnNo: reversalNo,
+          walletId: txn.walletId,
+          type: "ADJUSTMENT",
+          amount: -txn.amount,
+          balanceAfter: newBalance,
+          projectId: txn.projectId,
+          refType: "VOID",
+          refId: txn.id,
+          note: `Hoàn tác giao dịch ${txn.txnNo}${txn.note ? ` — ${txn.note}` : ""}`,
+          createdBy: user.name,
+        },
+      });
+      await tx.engineerWallet.update({
+        where: { id: txn.walletId },
+        data: { balance: { decrement: txn.amount } },
+      });
+      await writeAudit(
+        {
+          actor: user,
+          action: "WALLET_TRANSACTION_VOIDED",
+          entityType: "WALLET_TRANSACTION",
+          entityId: txn.id,
+          projectId: txn.projectId,
+          summary: `${user.name} huỷ giao dịch ví ${txn.txnNo} (${txn.amount >= 0 ? "+" : "−"}${Math.abs(Math.round(txn.amount)).toLocaleString("vi-VN")} đ) của ${txn.wallet.user.name} — tạo bút toán hoàn tác ${reversalNo}`,
+          metadata: { txnNo: txn.txnNo, reversalNo, amount: txn.amount, walletId: txn.walletId },
+        },
+        tx
+      );
+    });
+  } catch (error) {
+    return { ok: false as const, error: error instanceof Error ? error.message : "Không huỷ được giao dịch ví" };
+  }
+  revalidatePath("/wallet");
+  revalidatePath("/");
+  revalidatePath("/m/vi");
+  return { ok: true as const, message: `Đã huỷ giao dịch ${txn.txnNo} — bút toán hoàn tác ${reversalNo}` };
+}

@@ -21,11 +21,23 @@ const workerSchema = z.object({
   monthlyBaseSalary: z.coerce.number().min(0, "Lương tháng không được âm").default(0),
   dailyWageRate: z.coerce.number().min(0, "Đơn giá công nhật không được âm").default(0),
   defaultSiteAllowance: z.coerce.number().min(0, "Phụ cấp công trình không được âm").default(0),
+  contractNo: z.string().trim().max(60).optional(),
+  contractType: z.enum(["PROBATION", "FIXED", "INDEFINITE", "SEASONAL"]).default("INDEFINITE"),
+  contractStartDate: z.string().optional(),
+  contractEndDate: z.string().optional(),
+  insuranceSalary: z.coerce.number().min(0, "Lương đóng BHXH không được âm").default(0),
+  dependentCount: z.coerce.number().int().min(0).max(20).default(0),
 });
 
 const updateWorkerSchema = workerSchema.extend({
   id: z.string().trim().min(1, "Thiếu thông tin nhân công cần sửa"),
 });
+
+function parseOptionalDate(raw?: string | null): Date | null | "INVALID" {
+  if (!raw) return null;
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? "INVALID" : d;
+}
 
 function workerAuditSnapshot(w: {
   fullName: string;
@@ -36,6 +48,10 @@ function workerAuditSnapshot(w: {
   dailyWageRate: number;
   defaultSiteAllowance: number;
   isActive: boolean;
+  contractNo?: string | null;
+  contractType?: string;
+  insuranceSalary?: number;
+  dependentCount?: number;
 }) {
   return {
     fullName: w.fullName,
@@ -46,6 +62,10 @@ function workerAuditSnapshot(w: {
     dailyWageRate: w.dailyWageRate,
     defaultSiteAllowance: w.defaultSiteAllowance,
     isActive: w.isActive,
+    contractNo: w.contractNo ?? null,
+    contractType: w.contractType ?? "INDEFINITE",
+    insuranceSalary: w.insuranceSalary ?? 0,
+    dependentCount: w.dependentCount ?? 0,
   };
 }
 
@@ -63,6 +83,12 @@ export async function createWorkerAction(formData: FormData) {
     monthlyBaseSalary: formData.get("monthlyBaseSalary"),
     dailyWageRate: formData.get("dailyWageRate"),
     defaultSiteAllowance: formData.get("defaultSiteAllowance"),
+    contractNo: formData.get("contractNo") || undefined,
+    contractType: formData.get("contractType") || "INDEFINITE",
+    contractStartDate: formData.get("contractStartDate") || undefined,
+    contractEndDate: formData.get("contractEndDate") || undefined,
+    insuranceSalary: formData.get("insuranceSalary") ?? 0,
+    dependentCount: formData.get("dependentCount") ?? 0,
   });
 
   if (!parsed.success) {
@@ -70,6 +96,14 @@ export async function createWorkerAction(formData: FormData) {
   }
 
   const d = parsed.data;
+  const contractStartDate = parseOptionalDate(d.contractStartDate);
+  const contractEndDate = parseOptionalDate(d.contractEndDate);
+  if (contractStartDate === "INVALID" || contractEndDate === "INVALID") {
+    return { ok: false, error: "Ngày hợp đồng không hợp lệ" };
+  }
+  if (contractStartDate && contractEndDate && contractEndDate < contractStartDate) {
+    return { ok: false, error: "Ngày kết thúc hợp đồng phải sau ngày bắt đầu" };
+  }
   const prefix = d.workerType === "INTERNAL_TECH" ? "NV" : "CN";
   const code = await nextDocNo(prisma, prefix, {
     includeYear: false,
@@ -86,6 +120,12 @@ export async function createWorkerAction(formData: FormData) {
       monthlyBaseSalary: d.workerType === "INTERNAL_TECH" ? d.monthlyBaseSalary : 0,
       dailyWageRate: d.workerType === "DAILY_CASUAL" ? d.dailyWageRate : 0,
       defaultSiteAllowance: d.defaultSiteAllowance,
+      contractNo: d.contractNo || null,
+      contractType: d.contractType,
+      contractStartDate,
+      contractEndDate,
+      insuranceSalary: d.insuranceSalary,
+      dependentCount: d.dependentCount,
       isActive: true,
     },
   });
@@ -109,6 +149,12 @@ export async function updateWorkerAction(formData: FormData) {
     monthlyBaseSalary: formData.get("monthlyBaseSalary") ?? 0,
     dailyWageRate: formData.get("dailyWageRate") ?? 0,
     defaultSiteAllowance: formData.get("defaultSiteAllowance") ?? 0,
+    contractNo: optionalTrimmed(formData.get("contractNo")),
+    contractType: formData.get("contractType") || "INDEFINITE",
+    contractStartDate: optionalTrimmed(formData.get("contractStartDate")),
+    contractEndDate: optionalTrimmed(formData.get("contractEndDate")),
+    insuranceSalary: formData.get("insuranceSalary") ?? 0,
+    dependentCount: formData.get("dependentCount") ?? 0,
   });
 
   if (!parsed.success) {
@@ -119,6 +165,14 @@ export async function updateWorkerAction(formData: FormData) {
   const existing = await prisma.worker.findUnique({ where: { id: d.id } });
   if (!existing) {
     return { ok: false, error: "Không tìm thấy nhân công" };
+  }
+  const contractStartDate = parseOptionalDate(d.contractStartDate);
+  const contractEndDate = parseOptionalDate(d.contractEndDate);
+  if (contractStartDate === "INVALID" || contractEndDate === "INVALID") {
+    return { ok: false, error: "Ngày hợp đồng không hợp lệ" };
+  }
+  if (contractStartDate && contractEndDate && contractEndDate < contractStartDate) {
+    return { ok: false, error: "Ngày kết thúc hợp đồng phải sau ngày bắt đầu" };
   }
 
   const updated = await prisma.worker.update({
@@ -131,6 +185,12 @@ export async function updateWorkerAction(formData: FormData) {
       monthlyBaseSalary: d.workerType === "INTERNAL_TECH" ? d.monthlyBaseSalary : 0,
       dailyWageRate: d.workerType === "DAILY_CASUAL" ? d.dailyWageRate : 0,
       defaultSiteAllowance: d.defaultSiteAllowance,
+      contractNo: d.contractNo || null,
+      contractType: d.contractType,
+      contractStartDate,
+      contractEndDate,
+      insuranceSalary: d.insuranceSalary,
+      dependentCount: d.dependentCount,
     },
   });
 

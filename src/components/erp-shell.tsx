@@ -5,6 +5,8 @@ import { usePathname } from "next/navigation";
 import { useState } from "react";
 import {
   BarChart3,
+  Bell,
+  Boxes,
   ClipboardCheck,
   Droplets,
   FolderKanban,
@@ -14,6 +16,8 @@ import {
   LogOut,
   Menu,
   PackageCheck,
+  Scale,
+  Target,
   Users,
   UserCog,
   Wallet,
@@ -35,9 +39,12 @@ const NAV_ITEMS: Array<{
   { href: "/workforce", label: "Nhân công & Đội khoán", icon: Users },
   { href: "/warehouse", label: "Kho & Danh mục Vật tư", icon: PackageCheck },
   { href: "/procurement", label: "Mua hàng & PO", icon: PackageCheck },
+  { href: "/rfq", label: "RFQ & So sánh NCC", icon: Scale, roles: ["DIRECTOR", "PM_SITE", "WAREHOUSE", "ACCOUNTING"] },
+  { href: "/crm", label: "CRM & Báo giá", icon: Target, roles: ["DIRECTOR", "SALES"] },
   { href: "/wallet", label: "Ví tạm ứng Kỹ sư", icon: Wallet },
   { href: "/qaqc", label: "Form QA/QC MEPF", icon: ClipboardCheck },
   { href: "/warranty", label: "Bảo hành & Dịch vụ O&M", icon: ClipboardCheck },
+  { href: "/assets", label: "Tài sản & Khấu hao", icon: Boxes, roles: ["DIRECTOR", "ACCOUNTING"] },
   { href: "/payroll", label: "Bảng lương tháng", icon: HandCoins, roles: ["DIRECTOR", "ACCOUNTING"] },
   { href: "/reports", label: "Báo cáo & Công nợ", icon: BarChart3, roles: ["DIRECTOR", "ACCOUNTING"] },
   { href: "/staff", label: "Nhân viên & Tài khoản", icon: UserCog, directorOnly: true },
@@ -45,10 +52,11 @@ const NAV_ITEMS: Array<{
 
 interface ErpShellProps {
   user: { name: string; email: string; role: string };
+  unreadNotifications?: number;
   children: React.ReactNode;
 }
 
-export function ErpShell({ user, children }: ErpShellProps) {
+export function ErpShell({ user, unreadNotifications = 0, children }: ErpShellProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -109,7 +117,7 @@ export function ErpShell({ user, children }: ErpShellProps) {
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600 text-white">
             <Droplets className="h-5 w-5" />
           </div>
-          <div>
+          <div className="min-w-0 flex-1">
             <p className="text-sm font-bold tracking-tight text-slate-900">
               ERPIRR
             </p>
@@ -117,6 +125,18 @@ export function ErpShell({ user, children }: ErpShellProps) {
               Irrigation MEPF Suite
             </p>
           </div>
+          <Link
+            href="/notifications"
+            className="relative rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-100"
+            aria-label="Thông báo"
+          >
+            <Bell className="h-4 w-4" />
+            {unreadNotifications > 0 && (
+              <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold text-white">
+                {unreadNotifications > 99 ? "99+" : unreadNotifications}
+              </span>
+            )}
+          </Link>
         </div>
         <NavLinks />
         <UserFooter />
@@ -130,14 +150,28 @@ export function ErpShell({ user, children }: ErpShellProps) {
           </div>
           <span className="text-sm font-bold text-slate-900">ERPIRR</span>
         </div>
-        <button
-          type="button"
-          onClick={() => setMobileOpen((v) => !v)}
-          className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-100"
-          aria-label="Mở menu điều hướng"
-        >
-          {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-        </button>
+        <div className="flex items-center gap-2">
+          <Link
+            href="/notifications"
+            className="relative rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-100"
+            aria-label="Thông báo"
+          >
+            <Bell className="h-5 w-5" />
+            {unreadNotifications > 0 && (
+              <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold text-white">
+                {unreadNotifications > 99 ? "99+" : unreadNotifications}
+              </span>
+            )}
+          </Link>
+          <button
+            type="button"
+            onClick={() => setMobileOpen((v) => !v)}
+            className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-100"
+            aria-label="Mở menu điều hướng"
+          >
+            {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </button>
+        </div>
       </header>
 
       {/* Mobile Drawer */}

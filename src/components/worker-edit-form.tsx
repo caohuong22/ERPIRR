@@ -14,6 +14,12 @@ export interface WorkerEditData {
   monthlyBaseSalary: number;
   dailyWageRate: number;
   defaultSiteAllowance: number;
+  contractNo?: string | null;
+  contractType?: string;
+  contractStartDate?: string | null;
+  contractEndDate?: string | null;
+  insuranceSalary?: number;
+  dependentCount?: number;
 }
 
 export function WorkerEditForm({
@@ -213,6 +219,42 @@ export function WorkerEditForm({
                   </p>
                 </div>
               )}
+            </div>
+
+            <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+              <p className="mb-2 text-xs font-semibold text-slate-800">Hợp đồng lao động &amp; đóng bảo hiểm (dùng cho bảng lương tháng)</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Số hợp đồng</label>
+                  <input name="contractNo" defaultValue={worker.contractNo ?? ""} placeholder="VD: HĐLĐ-2026-001" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Loại hợp đồng</label>
+                  <select name="contractType" defaultValue={worker.contractType ?? "INDEFINITE"} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
+                    <option value="PROBATION">Thử việc</option>
+                    <option value="FIXED">Xác định thời hạn</option>
+                    <option value="INDEFINITE">Không xác định thời hạn</option>
+                    <option value="SEASONAL">Thời vụ</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Ngày bắt đầu HĐ</label>
+                  <input name="contractStartDate" type="date" defaultValue={(worker.contractStartDate ?? "").slice(0, 10)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Ngày kết thúc HĐ</label>
+                  <input name="contractEndDate" type="date" defaultValue={(worker.contractEndDate ?? "").slice(0, 10)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Lương đóng BHXH/BHYT/BHTN (VNĐ/tháng)</label>
+                  <input name="insuranceSalary" type="number" min={0} step={1} defaultValue={worker.insuranceSalary ?? 0} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                  <p className="mt-1 text-[10px] text-slate-500">Để 0 nếu không thuộc diện đóng BHXH (thợ thời vụ).</p>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Số người phụ thuộc (giảm trừ thuế TNCN)</label>
+                  <input name="dependentCount" type="number" min={0} max={20} step={1} defaultValue={worker.dependentCount ?? 0} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                </div>
+              </div>
             </div>
 
             <div className="mt-4 flex justify-end gap-2">

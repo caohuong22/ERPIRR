@@ -1216,6 +1216,7 @@ export async function getProcurementWorkspace(accessibleProjectIds?: string[] | 
           supplier: { select: { name: true } },
           project: { select: { code: true } },
           po: { select: { poNo: true } },
+          payments: { orderBy: { paidAt: "desc" } },
         },
         orderBy: { createdAt: "desc" },
         take: 150,

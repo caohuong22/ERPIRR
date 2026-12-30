@@ -25,6 +25,7 @@ model User {
   comments     Comment[]
   savedViews   SavedView[]
   auditLogs    AuditLog[]
+  notifications Notification[]
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 }
@@ -178,6 +179,8 @@ model WalletTransaction {
   note         String?
   createdBy    String
   createdAt    DateTime       @default(now())
+  voidedAt     DateTime?
+  voidedBy     String?
 
   // Mỗi chứng từ nguồn chỉ được ghi sổ ví 1 lần cho mỗi loại giao dịch (chống ghi đúp)
   @@unique([refType, refId, type])
@@ -215,6 +218,8 @@ model Customer {
   billingAddress String?
   creditLimit    Float     @default(0)
   projects       Project[]
+  leads          CrmLead[]
+  quotations     Quotation[]
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 }
@@ -229,6 +234,7 @@ model Supplier {
   leadTimeDays   Int             @default(7)
   purchaseOrders PurchaseOrder[]
   invoices       PurchaseInvoice[]
+  rfqQuotes      RfqQuote[]
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
 }
@@ -241,6 +247,7 @@ model Warehouse {
   projectId      String?
   project        Project?        @relation(fields: [projectId], references: [id])
   stockBalances  StockBalance[]
+  reservations   StockReservation[]
   outgoingMoves  StockMovement[] @relation("FromWarehouse")
   incomingMoves  StockMovement[] @relation("ToWarehouse")
   createdAt      DateTime        @default(now())
@@ -259,6 +266,8 @@ model Item {
   specsJson            String?
   standardCost         Float                 @default(0)
   listPrice            Float                 @default(0)
+  minStock             Float                 @default(0)
+  maxStock             Float                 @default(0)
   trackSerial          Boolean               @default(false)
   uomConversions       ItemUomConversion[]
   kitComponents        ItemKitComponent[]    @relation("KitParent")
@@ -271,6 +280,8 @@ model Item {
   poLines              PurchaseOrderLine[]
   stockBalances        StockBalance[]
   stockMovementLines   StockMovementLine[]
+  reservations         StockReservation[]
+  rfqLines             RfqLine[]
   createdAt            DateTime              @default(now())
   updatedAt            DateTime              @updatedAt
 }
@@ -366,6 +377,10 @@ model Project {
   members            ProjectMember[]
   comments           Comment[]
   purchaseInvoices   PurchaseInvoice[]
+  fixedAssets        FixedAsset[]
+  reservations       StockReservation[]
+  rfqs               Rfq[]
+  quotations         Quotation[]
   createdAt          DateTime                 @default(now())
   updatedAt          DateTime                 @updatedAt
 }
@@ -662,6 +677,8 @@ model StockMovementLine {
   baseQty           Float
   unitCostAtPosting Float
   totalCost         Float
+  lotNo             String?
+  serialListJson    String?
 }
 
 // ==========================================
@@ -753,9 +770,17 @@ model Worker {
   dailyWageRate        Float                    @default(0)
   monthlyBaseSalary    Float                    @default(0)
   defaultSiteAllowance Float                    @default(0)
+  contractNo           String?
+  contractType         String                   @default("INDEFINITE") // PROBATION | FIXED | INDEFINITE | SEASONAL
+  contractStartDate    DateTime?
+  contractEndDate      DateTime?
+  insuranceSalary      Float                    @default(0)
+  dependentCount       Int                      @default(0)
   isActive             Boolean                  @default(true)
   timesheets           LaborTimesheet[]
   settlements          LaborAdvanceSettlement[]
+  leaveRequests        LeaveRequest[]
+  payrollRecords       PayrollRecord[]
 }
 
 model LaborTimesheet {
@@ -888,6 +913,9 @@ model Payment {
   paymentMethod  String   @default("BANK_TRANSFER") // BANK_TRANSFER | CASH
   paymentDate    DateTime @default(now())
   notes          String?
+  bankRef        String?
+  reconciledAt   DateTime?
+  reconciledBy   String?
 }
 
 model ProjectExpense {
@@ -1030,6 +1058,8 @@ model PurchaseInvoice {
   projectId  String?
   project    Project?          @relation(fields: [projectId], references: [id])
   amount     Float
+  vatRate    Float             @default(0)
+  vatAmount  Float             @default(0)
   paidAmount Float             @default(0)
   dueDate    DateTime?
   status     String            @default("UNPAID") // UNPAID | PARTIAL_PAID | PAID
@@ -1048,4 +1078,200 @@ model SupplierPayment {
   paidAt    DateTime        @default(now())
   note      String?
   createdBy String
+}
+
+// ==========================================
+// 10. THÔNG BÁO, NHÂN SỰ - LƯƠNG, TÀI SẢN, CRM, RFQ & GIỮ CHỖ TỒN
+// ==========================================
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String?
+  user      User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      String?
+  title     String
+  message   String
+  link      String?
+  level     String    @default("INFO") // INFO | SUCCESS | WARNING | DANGER
+  dedupeKey String?   @unique
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, readAt])
+  @@index([role, readAt])
+}
+
+model LeaveRequest {
+  id         String    @id @default(cuid())
+  leaveNo    String    @unique
+  workerId   String
+  worker     Worker    @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  leaveType  String    @default("ANNUAL") // ANNUAL | SICK | UNPAID | OTHER
+  fromDate   DateTime
+  toDate     DateTime
+  days       Float
+  reason     String?
+  status     String    @default("PENDING") // PENDING | APPROVED | REJECTED
+  approvedBy String?
+  approvedAt DateTime?
+  createdBy  String
+  createdAt  DateTime  @default(now())
+
+  @@index([workerId, fromDate])
+}
+
+model PayrollRecord {
+  id                String   @id @default(cuid())
+  period            String   // YYYY-MM
+  workerId          String
+  worker            Worker   @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  workUnits         Float    @default(0)
+  allowance         Float    @default(0)
+  gross             Float    @default(0)
+  insuranceEmployee Float    @default(0)
+  insuranceEmployer Float    @default(0)
+  taxableIncome     Float    @default(0)
+  personalIncomeTax Float    @default(0)
+  netPay            Float    @default(0)
+  leaveDays         Float    @default(0)
+  status            String   @default("FINALIZED") // FINALIZED
+  note              String?
+  finalizedBy       String
+  createdAt         DateTime @default(now())
+
+  @@unique([period, workerId])
+}
+
+model FixedAsset {
+  id              String              @id @default(cuid())
+  assetCode       String              @unique
+  name            String
+  category        String              @default("MACHINERY") // MACHINERY | VEHICLE | TOOL | IT_EQUIPMENT | OTHER
+  serialNo        String?
+  purchaseDate    DateTime
+  purchaseCost    Float
+  salvageValue    Float               @default(0)
+  usefulLifeMonths Int
+  projectId       String?
+  project         Project?            @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  location        String?
+  status          String              @default("ACTIVE") // ACTIVE | DISPOSED
+  disposedAt      DateTime?
+  disposalNote    String?
+  notes           String?
+  createdBy       String
+  createdAt       DateTime            @default(now())
+  depreciations   AssetDepreciation[]
+}
+
+model AssetDepreciation {
+  id          String     @id @default(cuid())
+  assetId     String
+  asset       FixedAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  period      String     // YYYY-MM
+  amount      Float
+  expenseId   String?
+  createdBy   String
+  createdAt   DateTime   @default(now())
+
+  @@unique([assetId, period])
+  @@index([period])
+}
+
+model CrmLead {
+  id             String      @id @default(cuid())
+  leadNo         String      @unique
+  name           String
+  contactName    String?
+  phone          String?
+  email          String?
+  source         String      @default("REFERRAL") // REFERRAL | WEBSITE | FACEBOOK | ZALO | EVENT | OTHER
+  stage          String      @default("NEW") // NEW | CONTACTED | SURVEYING | QUOTED | NEGOTIATION | WON | LOST
+  expectedValue  Float       @default(0)
+  probability    Int         @default(10)
+  ownerName      String?
+  nextActionDate DateTime?
+  notes          String?
+  customerId     String?
+  customer       Customer?   @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  quotations     Quotation[]
+  createdBy      String
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+}
+
+model Quotation {
+  id          String    @id @default(cuid())
+  quoteNo     String    @unique
+  title       String
+  leadId      String?
+  lead        CrmLead?  @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  customerId  String?
+  customer    Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  projectId   String?
+  project     Project?  @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  amount      Float
+  status      String    @default("DRAFT") // DRAFT | SENT | WON | LOST | EXPIRED
+  validUntil  DateTime?
+  notes       String?
+  createdBy   String
+  createdAt   DateTime  @default(now())
+}
+
+model Rfq {
+  id          String    @id @default(cuid())
+  rfqNo       String    @unique
+  projectId   String
+  project     Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  title       String
+  deadline    DateTime?
+  status      String    @default("OPEN") // OPEN | CLOSED | AWARDED | CANCELLED
+  notes       String?
+  createdBy   String
+  createdAt   DateTime  @default(now())
+  lines       RfqLine[]
+  quotes      RfqQuote[]
+}
+
+model RfqLine {
+  id       String @id @default(cuid())
+  rfqId    String
+  rfq      Rfq    @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  itemId   String
+  item     Item   @relation(fields: [itemId], references: [id])
+  qty      Float
+  uom      String
+  note     String?
+}
+
+model RfqQuote {
+  id           String   @id @default(cuid())
+  rfqId        String
+  rfq          Rfq      @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  supplierId   String
+  supplier     Supplier @relation(fields: [supplierId], references: [id])
+  totalAmount  Float
+  leadTimeDays Int      @default(7)
+  notes        String?
+  isSelected   Boolean  @default(false)
+  createdBy    String
+  createdAt    DateTime @default(now())
+}
+
+model StockReservation {
+  id            String    @id @default(cuid())
+  reservationNo String    @unique
+  itemId        String
+  item          Item      @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  warehouseId   String
+  warehouse     Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  projectId     String?
+  project       Project?  @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  qty           Float
+  note          String?
+  status        String    @default("ACTIVE") // ACTIVE | RELEASED | ISSUED
+  createdBy     String
+  createdAt     DateTime  @default(now())
+
+  @@index([warehouseId, itemId, status])
 }

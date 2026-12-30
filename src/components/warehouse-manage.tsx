@@ -177,6 +177,8 @@ export interface ItemCatalogRow {
   itemType: string;
   standardCost: number;
   listPrice: number;
+  minStock: number;
+  maxStock: number;
   packUomName: string | null;
   packFactorToBase: number | null;
 }
@@ -214,6 +216,7 @@ export function ItemCatalogManager({
               <th className="px-3 py-2">ĐVT</th>
               <th className="px-3 py-2 text-right">Giá vốn</th>
               <th className="px-3 py-2 text-right">Giá bán</th>
+              <th className="px-3 py-2 text-right">Min / Max tồn</th>
               <th className="px-3 py-2">Quy đổi đóng gói</th>
               {canEdit && <th className="px-3 py-2 text-right">Thao tác</th>}
             </tr>
@@ -221,7 +224,7 @@ export function ItemCatalogManager({
           <tbody className="divide-y divide-slate-100">
             {items.length === 0 && (
               <tr>
-                <td colSpan={canEdit ? 8 : 7} className="px-3 py-6 text-center text-slate-500">
+                <td colSpan={canEdit ? 9 : 8} className="px-3 py-6 text-center text-slate-500">
                   Chưa có vật tư nào. Dùng nút “Thêm Vật tư Mới” phía trên.
                 </td>
               </tr>
@@ -252,6 +255,11 @@ export function ItemCatalogManager({
                   <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-slate-700">
                     {formatVnd(it.listPrice)}
                   </td>
+                  <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-slate-600">
+                    {it.minStock > 0 || it.maxStock > 0
+                      ? `${it.minStock > 0 ? formatNumber(it.minStock) : "—"} / ${it.maxStock > 0 ? formatNumber(it.maxStock) : "—"}`
+                      : "—"}
+                  </td>
                   <td className="whitespace-nowrap px-3 py-2 text-slate-600">
                     {it.packUomName && it.packFactorToBase
                       ? `1 ${it.packUomName} = ${formatNumber(it.packFactorToBase)} ${it.baseUom}`
@@ -259,6 +267,14 @@ export function ItemCatalogManager({
                   </td>
                   {canEdit && (
                     <td className="whitespace-nowrap px-3 py-2 text-right">
+                      <a
+                        href={`/print/barcode/${it.id}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mr-1.5 inline-flex items-center rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+                      >
+                        Mã vạch
+                      </a>
                       <EditModalButton
                         title={`Sửa vật tư ${it.sku}`}
                         description="Mã SKU không đổi. Quy đổi đóng gói để trống nếu không muốn thay đổi."
@@ -300,6 +316,21 @@ export function ItemCatalogManager({
                             min: 0,
                             defaultValue: it.listPrice,
                             required: true,
+                          },
+                          {
+                            name: "minStock",
+                            label: "Tồn kho tối thiểu",
+                            type: "number",
+                            min: 0,
+                            defaultValue: it.minStock,
+                            help: "Cảnh báo khi tồn kho xuống dưới mức này.",
+                          },
+                          {
+                            name: "maxStock",
+                            label: "Tồn kho tối đa",
+                            type: "number",
+                            min: 0,
+                            defaultValue: it.maxStock,
                           },
                           {
                             name: "packUomName",

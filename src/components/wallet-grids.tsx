@@ -7,7 +7,9 @@ import {
   bulkReviewAdvancesAction,
   bulkReviewExpenseClaimsAction,
   rejectTransferAction,
+  voidWalletTransactionAction,
 } from "@/app/wallet-actions";
+import { ActionButton } from "@/components/edit-modal";
 import { SmartGrid, type SmartGridBulkAction, type SmartGridColumn } from "@/components/smart-grid";
 import { StatusBadge } from "@/components/status-badge";
 import { InlineActionButton } from "@/components/wallet-inline-actions";
@@ -222,6 +224,14 @@ export function AdvancesGrid({
           <p className="text-xs text-slate-500">
             {r.projectCode} — {r.projectName}
           </p>
+          <a
+            href={`/print/advance/${r.id}`}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-1 inline-flex rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            In phiếu tạm ứng
+          </a>
         </div>
       )}
       renderDrawer={(r) => (
@@ -441,6 +451,14 @@ export function ClaimsGrid({ rows, canReview }: { rows: ClaimGridRow[]; canRevie
           <p className="text-xs text-slate-500">
             {r.engineerName} · {r.projectCode} — {r.projectName}
           </p>
+          <a
+            href={`/print/claim/${r.id}`}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-1 inline-flex rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            In phiếu chi phí
+          </a>
         </div>
       )}
       renderDrawer={(r) => (
@@ -687,9 +705,17 @@ export interface WalletTxGridRow {
   note: string | null;
   createdBy: string;
   createdAt: string;
+  voidedAt?: string | null;
+  voidedBy?: string | null;
 }
 
-export function WalletTransactionsGrid({ rows }: { rows: WalletTxGridRow[] }) {
+export function WalletTransactionsGrid({
+  rows,
+  canVoid = false,
+}: {
+  rows: WalletTxGridRow[];
+  canVoid?: boolean;
+}) {
   const typeOptions = Array.from(new Set(rows.map((r) => r.type))).map((type) => ({
     value: type,
     label: TX_TYPE_LABELS[type] ?? type,
@@ -731,11 +757,12 @@ export function WalletTransactionsGrid({ rows }: { rows: WalletTxGridRow[] }) {
       cell: (r) => (
         <span
           className={`text-xs font-bold tabular-nums ${
-            r.amount >= 0 ? "text-emerald-700" : "text-rose-600"
+            r.voidedAt ? "text-slate-400 line-through" : r.amount >= 0 ? "text-emerald-700" : "text-rose-600"
           }`}
         >
           {r.amount >= 0 ? "+" : "−"}
           {formatCompactVnd(Math.abs(r.amount))}
+          {r.voidedAt && <span className="ml-1 text-[10px] font-medium no-underline"> (đã huỷ)</span>}
         </span>
       ),
       exportValue: (r) => Math.round(r.amount),
@@ -799,6 +826,18 @@ export function WalletTransactionsGrid({ rows }: { rows: WalletTxGridRow[] }) {
       exportFileName="ERPIRR-Sao-ke-vi"
       viewModule="WALLET_TXNS"
       emptyText="Chưa có giao dịch ví phù hợp."
+      rowActions={(r) => {
+        if (!canVoid || r.voidedAt || r.type === "ADJUSTMENT") return null;
+        return (
+          <ActionButton
+            action={voidWalletTransactionAction}
+            fields={{ id: r.id }}
+            label="Huỷ GD"
+            confirmText={`Huỷ giao dịch ${r.txnNo} (${r.amount >= 0 ? "+" : "−"}${formatVnd(Math.abs(r.amount))})? Hệ thống sẽ tạo bút toán hoàn tác và cập nhật lại số dư ví ${r.engineerName}.`}
+            className="rounded-md border border-rose-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-50"
+          />
+        );
+      }}
       footerSummary={(filtered) => {
         const net = filtered.reduce((s, r) => s + r.amount, 0);
         return (
@@ -852,6 +891,11 @@ export function WalletTransactionsGrid({ rows }: { rows: WalletTxGridRow[] }) {
             <dt className="text-slate-500">Người ghi sổ</dt>
             <dd className="font-medium text-slate-800">{r.createdBy}</dd>
           </div>
+          {r.voidedAt && (
+            <div className="col-span-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-rose-700">
+              Giao dịch đã huỷ bởi <strong>{r.voidedBy}</strong> lúc {formatDateVN(r.voidedAt)} — đã tạo bút toán hoàn tác tương ứng.
+            </div>
+          )}
         </dl>
       )}
     />

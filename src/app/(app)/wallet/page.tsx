@@ -114,6 +114,8 @@ export default async function WalletPage() {
     note: t.note,
     createdBy: t.createdBy,
     createdAt: t.createdAt.toISOString(),
+    voidedAt: t.voidedAt ? t.voidedAt.toISOString() : null,
+    voidedBy: t.voidedBy,
   }));
 
   const balanceRows: WalletBalanceGridRow[] = wallets.map((w) => ({
@@ -237,7 +239,7 @@ export default async function WalletPage() {
         <h2 className="text-base font-semibold text-slate-900">
           Sổ cái giao dịch ví ({walletTransactions.length} giao dịch gần nhất)
         </h2>
-        <WalletTransactionsGrid rows={txRows} />
+        <WalletTransactionsGrid rows={txRows} canVoid={isDirector || isAccounting} />
       </section>
 
       <section className="space-y-2">

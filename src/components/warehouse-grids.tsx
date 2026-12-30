@@ -452,6 +452,8 @@ export interface MovementGridLine {
   inputUom: string;
   baseQty: number;
   totalCost: number;
+  lotNo?: string | null;
+  serialListJson?: string | null;
 }
 
 export interface StockMovementGridRow {
@@ -623,6 +625,19 @@ export function StockMovementGrid({ rows }: { rows: StockMovementGridRow[] }) {
                     <td className="px-3 py-2">
                       <span className="font-mono text-[10px] font-bold text-emerald-700">{line.sku}</span>
                       <p className="text-slate-700">{line.itemName}</p>
+                      {line.lotNo && <p className="text-[10px] text-sky-700">Lô: {line.lotNo}</p>}
+                      {line.serialListJson && (
+                        <p className="max-w-[260px] break-words text-[10px] text-slate-500">
+                          Serial: {(() => {
+                            try {
+                              const arr = JSON.parse(line.serialListJson) as unknown;
+                              return Array.isArray(arr) ? arr.join(", ") : line.serialListJson;
+                            } catch {
+                              return line.serialListJson;
+                            }
+                          })()}
+                        </p>
+                      )}
                     </td>
                     <td className="px-3 py-2 text-right tabular-nums text-slate-700">
                       {formatNumber(line.inputQty)} {line.inputUom}

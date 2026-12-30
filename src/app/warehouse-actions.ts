@@ -21,6 +21,8 @@ const itemUpdateSchema = z.object({
   baseUom: z.string().trim().min(1, "Nhập đơn vị gốc"),
   standardCost: z.coerce.number().min(0, "Giá vốn không được âm"),
   listPrice: z.coerce.number().min(0, "Giá bán không được âm"),
+  minStock: z.coerce.number().min(0, "Tồn tối thiểu không được âm").default(0),
+  maxStock: z.coerce.number().min(0, "Tồn tối đa không được âm").default(0),
   packUomName: z.string().trim().optional(),
   packFactorToBase: z.coerce.number().optional(),
 });
@@ -37,6 +39,8 @@ export async function updateCatalogItemAction(formData: FormData) {
     baseUom: formData.get("baseUom"),
     standardCost: formData.get("standardCost"),
     listPrice: formData.get("listPrice"),
+    minStock: formData.get("minStock") ?? 0,
+    maxStock: formData.get("maxStock") ?? 0,
     packUomName: formData.get("packUomName") || undefined,
     packFactorToBase: formData.get("packFactorToBase") || undefined,
   });
@@ -44,6 +48,9 @@ export async function updateCatalogItemAction(formData: FormData) {
     return { ok: false as const, error: parsed.error.issues[0]?.message ?? "Dữ liệu vật tư không hợp lệ" };
   }
   const d = parsed.data;
+  if (d.maxStock > 0 && d.minStock > d.maxStock) {
+    return { ok: false as const, error: "Tồn tối thiểu không được lớn hơn tồn tối đa" };
+  }
   const existing = await prisma.item.findUnique({ where: { id: d.id } });
   if (!existing) return { ok: false as const, error: "Không tìm thấy vật tư" };
   if (d.baseUom !== existing.baseUom) {
@@ -70,6 +77,8 @@ export async function updateCatalogItemAction(formData: FormData) {
         baseUom: d.baseUom,
         standardCost: d.standardCost,
         listPrice: d.listPrice,
+        minStock: d.minStock,
+        maxStock: d.maxStock,
       },
     });
     if (d.packUomName && d.packFactorToBase && d.packFactorToBase > 1) {

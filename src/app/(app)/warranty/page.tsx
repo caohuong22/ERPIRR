@@ -1,4 +1,6 @@
 import { redirect } from "next/navigation";
+import { ActionButton } from "@/components/edit-modal";
+import { runMaintenanceRemindersAction } from "@/app/maintenance-actions";
 import { WarrantyWorkspace, type TicketRow, type WarrantyRow } from "@/components/warranty-workspace";
 import { getSession } from "@/lib/auth";
 import { getAccessibleProjectIds } from "@/lib/project-access";
@@ -45,13 +47,26 @@ export default async function WarrantyPage() {
     createdAt: "",
   }));
 
+  const canScanReminders = ["DIRECTOR", "PM_SITE", "OM_TECH"].includes(session.user.role);
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">Bảo hành &amp; Dịch vụ O&amp;M</h1>
-        <p className="mt-1 text-sm text-slate-500">
-          Quản lý hồ sơ bảo hành theo hợp đồng, lịch bảo trì định kỳ và ticket sửa chữa / dịch vụ thu phí — Smart Grid, tìm không dấu, xuất Excel.
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">Bảo hành &amp; Dịch vụ O&amp;M</h1>
+          <p className="mt-1 text-sm text-slate-500">
+            Quản lý hồ sơ bảo hành theo hợp đồng, lịch bảo trì định kỳ và ticket sửa chữa / dịch vụ thu phí — Smart Grid, tìm không dấu, xuất Excel.
+          </p>
+        </div>
+        {canScanReminders && (
+          <ActionButton
+            action={runMaintenanceRemindersAction}
+            fields={{}}
+            label="Quét nhắc bảo trì (30 ngày)"
+            confirmText="Quét các hợp đồng bảo trì có lịch đến hạn trong 30 ngày tới và gửi thông báo in-app cho Giám đốc / PM / O&M?"
+            className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+          />
+        )}
       </div>
       <WarrantyWorkspace
         projects={projects}
