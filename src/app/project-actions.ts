@@ -572,32 +572,13 @@ export async function createVariationOrderAction(formData: FormData) {
         projectId: d.projectId,
         reason: d.reason,
         description: d.description.trim(),
-        status: "APPROVED",
+        // VO mới tạo ở trạng thái chờ Giám đốc duyệt; chỉ khi duyệt mới cộng vào HĐ & ngân sách
+        status: "SUBMITTED",
         costDelta: d.costDelta,
         sellDelta: d.sellDelta,
         daysExtension: d.daysExtension,
-        approvedAt: new Date(),
       },
     });
-
-    await tx.contract.update({
-      where: { id: d.contractId },
-      data: { currentValue: { increment: d.sellDelta } },
-    });
-
-    // Tự động nới trần ngân sách vật tư theo costDelta phát sinh
-    const matBudget = await tx.projectBudget.findFirst({
-      where: { projectId: d.projectId, costCategory: "MATERIAL" },
-    });
-    if (matBudget) {
-      await tx.projectBudget.update({
-        where: { id: matBudget.id },
-        data: {
-          voAdjustedAmount: { increment: d.costDelta },
-          currentCapAmount: { increment: d.costDelta },
-        },
-      });
-    }
 
     await writeAudit(
       {
@@ -606,7 +587,7 @@ export async function createVariationOrderAction(formData: FormData) {
         entityType: "VARIATION_ORDER",
         entityId: vo.id,
         projectId: d.projectId,
-        summary: `${user.name} tạo VO ${voNo}: ${d.description.trim()} (bán ${Math.round(d.sellDelta).toLocaleString("vi-VN")} đ, chi phí ${Math.round(d.costDelta).toLocaleString("vi-VN")} đ)`,
+        summary: `${user.name} tạo VO ${voNo} (chờ Giám đốc duyệt): ${d.description.trim()} (bán ${Math.round(d.sellDelta).toLocaleString("vi-VN")} đ, chi phí ${Math.round(d.costDelta).toLocaleString("vi-VN")} đ)`,
         metadata: {
           voNo,
           costDelta: d.costDelta,

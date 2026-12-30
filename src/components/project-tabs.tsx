@@ -2,7 +2,29 @@
 
 import { useState } from "react";
 import { collectMilestonePaymentAction } from "@/app/project-actions";
+import {
+  approveVariationOrderAction,
+  createSurveyAction,
+  deleteBoqLineAction,
+  deleteContractAction,
+  deleteMilestoneAction,
+  deleteProjectTaskAction,
+  deleteSubcontractOrderAction,
+  deleteSurveyAction,
+  deleteVariationOrderAction,
+  deleteZoneAction,
+  rejectVariationOrderAction,
+  updateBoqLineAction,
+  updateContractAction,
+  updateMilestoneAction,
+  updateProjectTaskAction,
+  updateSubcontractOrderAction,
+  updateSurveyAction,
+  updateVariationOrderAction,
+  updateZoneAction,
+} from "@/app/project-crud-actions";
 import { BoqImportForm } from "@/components/boq-import-form";
+import { ActionButton, EditModalButton } from "@/components/edit-modal";
 import {
   AddBoqLineForm,
   AddZoneForm,
@@ -65,6 +87,7 @@ interface ProjectTabsProps {
     lines: Array<{
       id: string;
       sectionId: string;
+      zoneId: string | null;
       qty: number;
       uom: string;
       wastagePct: number;
@@ -100,12 +123,15 @@ interface ProjectTabsProps {
       percentage: number;
       amount: number;
       status: string;
+      dueDate: string | null;
     }>;
     variationOrders: Array<{
       id: string;
       voNo: string;
       description: string;
+      reason: string;
       status: string;
+      costDelta: number;
       sellDelta: number;
       daysExtension: number;
     }>;
@@ -115,6 +141,7 @@ interface ProjectTabsProps {
     id: string;
     orderNo: string;
     scopeDescription: string;
+    pricingMode: string;
     contractAmount: number;
     subcontractor: { name: string };
     progressRecords: Array<{
@@ -134,6 +161,7 @@ interface ProjectTabsProps {
     uom: string;
     progressPct: number;
     status: string;
+    zoneId: string | null;
     zone: { zoneCode: string } | null;
   }>;
   qaqcForms: Array<{
@@ -171,6 +199,103 @@ interface ProjectTabsProps {
   }>;
   finance: ProjectFinancialSummary;
   canCollectPayment: boolean;
+  canEditPlan: boolean;
+  canEditCommercial: boolean;
+  canEditMilestones: boolean;
+  canEditField: boolean;
+  canApproveVo: boolean;
+  canDeleteContract: boolean;
+}
+
+const PHASE_OPTIONS = [
+  { value: "P1_PREP", label: "1. Chuẩn bị & Định vị" },
+  { value: "P2_MAIN_PUMP", label: "2. Trục chính & Trạm bơm" },
+  { value: "P3_LATERAL_VALVE", label: "3. Ống nhánh & Van" },
+  { value: "P4_PRESSURE_TEST", label: "4. Thử áp đường ống" },
+  { value: "P5_EMITTER_CTRL", label: "5. Đầu tưới & Tủ điện" },
+  { value: "P6_COMMISSION", label: "6. Chạy thử & Bàn giao" },
+];
+
+const EMITTER_OPTIONS = [
+  { value: "SPRAY", label: "SPRAY — Béc phun" },
+  { value: "ROTOR", label: "ROTOR — Béc xoay" },
+  { value: "BUBBLER", label: "BUBBLER — Béc sủi" },
+  { value: "DRIP_LINE", label: "DRIP_LINE — Dây nhỏ giọt" },
+  { value: "MICRO_SPRINKLER", label: "MICRO_SPRINKLER — Béc vi phun" },
+];
+
+const VO_REASON_OPTIONS = [
+  { value: "CLIENT_CHANGE", label: "Chủ đầu tư thay đổi" },
+  { value: "SITE_CONDITION", label: "Điều kiện hiện trường" },
+  { value: "TECH_ADJUSTMENT", label: "Điều chỉnh kỹ thuật" },
+];
+
+const WATER_SOURCE_OPTIONS = [
+  { value: "CITY", label: "Nước thành phố / thủy cục" },
+  { value: "WELL", label: "Giếng khoan" },
+  { value: "POND", label: "Ao / hồ / kênh" },
+  { value: "TANK", label: "Bồn / tank chứa" },
+];
+
+const POWER_OPTIONS = [
+  { value: "1P_220V", label: "1 pha 220V" },
+  { value: "3P_380V", label: "3 pha 380V" },
+  { value: "SOLAR", label: "Điện mặt trời" },
+];
+
+function surveyFields(s: {
+  waterSource: string;
+  staticPressureBar: number;
+  flowAvailableM3h: number;
+  powerSupply: string;
+  cropOrLandscape: string | null;
+  notes: string | null;
+}) {
+  return [
+    {
+      name: "waterSource",
+      label: "Nguồn nước *",
+      type: "select" as const,
+      options: WATER_SOURCE_OPTIONS,
+      defaultValue: s.waterSource,
+      required: true,
+    },
+    {
+      name: "powerSupply",
+      label: "Nguồn điện *",
+      type: "select" as const,
+      options: POWER_OPTIONS,
+      defaultValue: s.powerSupply,
+      required: true,
+    },
+    {
+      name: "staticPressureBar",
+      label: "Áp suất tĩnh (bar)",
+      type: "number" as const,
+      min: 0,
+      defaultValue: s.staticPressureBar,
+    },
+    {
+      name: "flowAvailableM3h",
+      label: "Lưu lượng khả dụng (m³/h)",
+      type: "number" as const,
+      min: 0,
+      defaultValue: s.flowAvailableM3h,
+    },
+    {
+      name: "cropOrLandscape",
+      label: "Cây trồng / Cảnh quan",
+      defaultValue: s.cropOrLandscape ?? "",
+      fullWidth: true,
+    },
+    {
+      name: "notes",
+      label: "Ghi chú kỹ thuật",
+      type: "textarea" as const,
+      defaultValue: s.notes ?? "",
+      fullWidth: true,
+    },
+  ];
 }
 
 export function ProjectTabs(props: ProjectTabsProps) {
@@ -206,9 +331,31 @@ export function ProjectTabs(props: ProjectTabsProps) {
       {tab === "zones" && (
         <div className="space-y-6">
           <div className="rounded-xl border border-slate-200 bg-white p-5">
-            <h3 className="text-base font-semibold text-slate-900">
-              Phiếu Khảo sát Hiện trường (Site Survey)
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-semibold text-slate-900">
+                Phiếu Khảo sát Hiện trường (Site Survey)
+              </h3>
+              {props.canEditPlan && (
+                <EditModalButton
+                  title="Thêm phiếu khảo sát"
+                  description="Phiếu khảo sát SUR ghi nhận nguồn nước, áp suất, lưu lượng và nguồn điện hiện trường."
+                  action={createSurveyAction}
+                  hiddenFields={{ projectId: props.projectId }}
+                  fields={surveyFields({
+                    waterSource: "CITY",
+                    staticPressureBar: 2,
+                    flowAvailableM3h: 3,
+                    powerSupply: "1P_220V",
+                    cropOrLandscape: null,
+                    notes: null,
+                  })}
+                  triggerLabel="+ Thêm phiếu khảo sát"
+                  triggerClassName="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                  showIcon={false}
+                  submitLabel="Lưu phiếu khảo sát"
+                />
+              )}
+            </div>
             {props.surveys.length === 0 ? (
               <p className="mt-2 text-sm text-slate-500">
                 Chưa có phiếu khảo sát cho dự án này.
@@ -245,6 +392,18 @@ export function ProjectTabs(props: ProjectTabsProps) {
                         Ghi chú kỹ thuật: {s.notes}
                       </p>
                     )}
+                    {props.canEditPlan && (
+                      <div className="col-span-full flex justify-end">
+                        <EditModalButton
+                          title={`Sửa phiếu khảo sát ${s.surveyNo}`}
+                          action={updateSurveyAction}
+                          hiddenFields={{ id: s.id }}
+                          fields={surveyFields(s)}
+                          deleteAction={deleteSurveyAction}
+                          deleteConfirmText={`Xoá phiếu khảo sát ${s.surveyNo}?`}
+                        />
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -267,6 +426,7 @@ export function ProjectTabs(props: ProjectTabsProps) {
                     <th className="px-4 py-3 text-right">Áp vận hành</th>
                     <th className="px-4 py-3">Van / Kênh Tủ</th>
                     <th className="px-4 py-3">Lịch tưới dự kiến</th>
+                    {props.canEditPlan && <th className="px-4 py-3 text-right">Thao tác</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -290,6 +450,37 @@ export function ProjectTabs(props: ProjectTabsProps) {
                       <td className="px-4 py-3 text-xs text-slate-600">
                         {z.scheduleNote ?? "—"}
                       </td>
+                      {props.canEditPlan && (
+                        <td className="whitespace-nowrap px-4 py-3 text-right">
+                          <EditModalButton
+                            title={`Sửa Zone ${z.zoneCode}`}
+                            action={updateZoneAction}
+                            hiddenFields={{ id: z.id }}
+                            fields={[
+                              { name: "zoneCode", label: "Mã Zone *", defaultValue: z.zoneCode, required: true },
+                              { name: "zoneName", label: "Tên Zone *", defaultValue: z.zoneName, required: true },
+                              {
+                                name: "emitterType",
+                                label: "Loại đầu tưới *",
+                                type: "select",
+                                options: EMITTER_OPTIONS.some((o) => o.value === z.emitterType)
+                                  ? EMITTER_OPTIONS
+                                  : [...EMITTER_OPTIONS, { value: z.emitterType, label: z.emitterType }],
+                                defaultValue: z.emitterType,
+                                required: true,
+                              },
+                              { name: "areaM2", label: "Diện tích (m²)", type: "number", min: 0, defaultValue: z.areaM2 },
+                              { name: "designFlowM3h", label: "Lưu lượng thiết kế (m³/h)", type: "number", min: 0, defaultValue: z.designFlowM3h },
+                              { name: "workingPressureBar", label: "Áp vận hành (bar)", type: "number", min: 0, defaultValue: z.workingPressureBar },
+                              { name: "valveSize", label: "Cỡ van", defaultValue: z.valveSize ?? "", placeholder: "VD: Ø27/34" },
+                              { name: "controllerStationNo", label: "Kênh tủ điều khiển #", type: "number", min: 1, defaultValue: z.controllerStationNo ?? "" },
+                              { name: "scheduleNote", label: "Lịch tưới dự kiến", defaultValue: z.scheduleNote ?? "", fullWidth: true },
+                            ]}
+                            deleteAction={deleteZoneAction}
+                            deleteConfirmText={`Xoá Zone ${z.zoneCode}? Chỉ xoá được khi chưa dùng trong BOQ / công việc / nhật ký.`}
+                          />
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -347,6 +538,7 @@ export function ProjectTabs(props: ProjectTabsProps) {
                       <th className="px-4 py-3 text-right">SL Tính giá</th>
                       <th className="px-4 py-3 text-right">Đơn giá bán</th>
                       <th className="px-4 py-3 text-right">Thành tiền</th>
+                      {props.canEditPlan && <th className="px-4 py-3 text-right">Thao tác</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -360,6 +552,8 @@ export function ProjectTabs(props: ProjectTabsProps) {
                           sectionCode={sec.sectionCode}
                           sectionTitle={sec.title}
                           lines={secLines}
+                          zones={props.zones}
+                          canEdit={props.canEditPlan}
                         />
                       );
                     })}
@@ -427,6 +621,42 @@ export function ProjectTabs(props: ProjectTabsProps) {
                       {c.retentionPct * 100}% ({c.warrantyMonths} tháng)
                     </p>
                   </div>
+                  {props.canEditCommercial && (
+                    <EditModalButton
+                      title={`Sửa hợp đồng ${c.contractNo}`}
+                      description="Giá hiện hành tự tính lại = giá gốc + tổng VO đã duyệt."
+                      action={updateContractAction}
+                      hiddenFields={{ id: c.id }}
+                      fields={[
+                        {
+                          name: "originalValue",
+                          label: "Giá trị hợp đồng gốc (VNĐ) *",
+                          type: "number",
+                          min: 0,
+                          defaultValue: c.originalValue,
+                          required: true,
+                        },
+                        {
+                          name: "retentionPct",
+                          label: "Giữ lại bảo hành (%)",
+                          type: "number",
+                          min: 0,
+                          max: 20,
+                          defaultValue: Math.round(c.retentionPct * 10000) / 100,
+                        },
+                        {
+                          name: "warrantyMonths",
+                          label: "Thời hạn bảo hành (tháng)",
+                          type: "number",
+                          min: 0,
+                          max: 60,
+                          defaultValue: c.warrantyMonths,
+                        },
+                      ]}
+                      deleteAction={props.canDeleteContract ? deleteContractAction : undefined}
+                      deleteConfirmText={`Xoá hợp đồng ${c.contractNo}? Chỉ xoá được khi chưa có IPC/thu tiền hoặc hồ sơ bảo hành.`}
+                    />
+                  )}
                 </div>
 
                 <ContractSubForms projectId={props.projectId} contractId={c.id} />
@@ -448,9 +678,43 @@ export function ProjectTabs(props: ProjectTabsProps) {
                             </span>
                             <span className="ml-1.5 text-slate-500">({m.percentage}%)</span>
                           </div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="font-semibold">{formatVnd(m.amount)}</span>
                             <StatusBadge value={m.status} />
+                            {props.canEditMilestones &&
+                              m.status !== "PAID" &&
+                              m.status !== "INVOICED" && (
+                                <EditModalButton
+                                  title={`Sửa mốc thanh toán: ${m.milestoneName}`}
+                                  action={updateMilestoneAction}
+                                  hiddenFields={{ id: m.id }}
+                                  fields={[
+                                    {
+                                      name: "milestoneName",
+                                      label: "Tên mốc thanh toán *",
+                                      defaultValue: m.milestoneName,
+                                      required: true,
+                                      fullWidth: true,
+                                    },
+                                    {
+                                      name: "amount",
+                                      label: "Số tiền mốc (VNĐ) *",
+                                      type: "number",
+                                      min: 0,
+                                      defaultValue: m.amount,
+                                      required: true,
+                                    },
+                                    {
+                                      name: "dueDate",
+                                      label: "Hạn thanh toán",
+                                      type: "date",
+                                      defaultValue: m.dueDate ? m.dueDate.slice(0, 10) : "",
+                                    },
+                                  ]}
+                                  deleteAction={deleteMilestoneAction}
+                                  deleteConfirmText={`Xoá mốc "${m.milestoneName}" (${formatVnd(m.amount)})?`}
+                                />
+                              )}
                             {props.canCollectPayment &&
                               (m.status === "PENDING" || m.status === "READY") && (
                               <form action={collectMilestonePaymentAction}>
@@ -483,14 +747,87 @@ export function ProjectTabs(props: ProjectTabsProps) {
                             key={vo.id}
                             className="rounded-lg border border-slate-100 bg-slate-50 p-3 text-xs"
                           >
-                            <div className="flex items-center justify-between">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="font-semibold text-slate-900">{vo.voNo}</span>
-                              <StatusBadge value={vo.status} />
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <StatusBadge value={vo.status} />
+                                {vo.status === "SUBMITTED" && props.canApproveVo && (
+                                  <>
+                                    <ActionButton
+                                      action={approveVariationOrderAction}
+                                      fields={{ id: vo.id }}
+                                      label="Duyệt"
+                                      className="rounded bg-emerald-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                                    />
+                                    <ActionButton
+                                      action={rejectVariationOrderAction}
+                                      fields={{ id: vo.id }}
+                                      label="Từ chối"
+                                      confirmText={`Từ chối VO ${vo.voNo}?`}
+                                      className="rounded border border-rose-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                                    />
+                                  </>
+                                )}
+                                {vo.status !== "APPROVED" &&
+                                  (props.canEditPlan || props.canEditCommercial) && (
+                                    <EditModalButton
+                                      title={`Sửa VO ${vo.voNo}`}
+                                      description="Lưu xong VO quay lại trạng thái Chờ duyệt (SUBMITTED)."
+                                      action={updateVariationOrderAction}
+                                      hiddenFields={{ id: vo.id }}
+                                      fields={[
+                                        {
+                                          name: "reason",
+                                          label: "Lý do phát sinh *",
+                                          type: "select",
+                                          options: VO_REASON_OPTIONS,
+                                          defaultValue: vo.reason,
+                                          required: true,
+                                          fullWidth: true,
+                                        },
+                                        {
+                                          name: "description",
+                                          label: "Mô tả nội dung phát sinh *",
+                                          type: "textarea",
+                                          defaultValue: vo.description,
+                                          required: true,
+                                          fullWidth: true,
+                                        },
+                                        {
+                                          name: "costDelta",
+                                          label: "Chênh lệch chi phí (VNĐ)",
+                                          type: "number",
+                                          defaultValue: vo.costDelta,
+                                        },
+                                        {
+                                          name: "sellDelta",
+                                          label: "Chênh lệch giá bán (VNĐ)",
+                                          type: "number",
+                                          defaultValue: vo.sellDelta,
+                                        },
+                                        {
+                                          name: "daysExtension",
+                                          label: "Gia hạn ngày",
+                                          type: "number",
+                                          min: 0,
+                                          defaultValue: vo.daysExtension,
+                                        },
+                                      ]}
+                                      deleteAction={deleteVariationOrderAction}
+                                      deleteConfirmText={`Xoá VO ${vo.voNo}?`}
+                                    />
+                                  )}
+                              </div>
                             </div>
                             <p className="mt-1 text-slate-600">{vo.description}</p>
                             <p className="mt-1 font-semibold text-emerald-700">
                               {vo.sellDelta >= 0 ? "+" : ""}
                               {formatVnd(vo.sellDelta)} (+{vo.daysExtension} ngày)
+                              {vo.status !== "APPROVED" && (
+                                <span className="ml-1 font-normal text-slate-500">
+                                  · chưa cộng vào HĐ cho tới khi Giám đốc duyệt
+                                </span>
+                              )}
                             </p>
                           </div>
                         ))}
@@ -518,13 +855,56 @@ export function ProjectTabs(props: ProjectTabsProps) {
               <div className="space-y-3">
                 {props.tasks.map((t) => (
                   <div key={t.id} className="space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="font-medium text-slate-800">
                         {t.title} {t.zone ? `(${t.zone.zoneCode})` : ""}
                       </span>
-                      <span className="font-semibold text-emerald-700">
-                        {formatNumber(t.completedQty)}/{formatNumber(t.targetQty)} {t.uom} (
-                        {t.progressPct}%)
+                      <span className="flex items-center gap-2">
+                        <span className="font-semibold text-emerald-700">
+                          {formatNumber(t.completedQty)}/{formatNumber(t.targetQty)} {t.uom} (
+                          {t.progressPct}%)
+                        </span>
+                        {props.canEditPlan && (
+                          <EditModalButton
+                            title={`Sửa đầu việc WBS: ${t.title}`}
+                            action={updateProjectTaskAction}
+                            hiddenFields={{ id: t.id }}
+                            fields={[
+                              {
+                                name: "phaseCode",
+                                label: "Giai đoạn *",
+                                type: "select",
+                                options: PHASE_OPTIONS,
+                                defaultValue: t.phaseCode,
+                                required: true,
+                                fullWidth: true,
+                              },
+                              { name: "title", label: "Tên đầu việc *", defaultValue: t.title, required: true, fullWidth: true },
+                              { name: "targetQty", label: "Khối lượng mục tiêu *", type: "number", min: 0, defaultValue: t.targetQty, required: true },
+                              {
+                                name: "uom",
+                                label: "ĐVT *",
+                                type: "select",
+                                options: ["m", "bộ", "cụm", "tuyến", "cái"].map((u) => ({ value: u, label: u })),
+                                defaultValue: ["m", "bộ", "cụm", "tuyến", "cái"].includes(t.uom) ? t.uom : "m",
+                                required: true,
+                              },
+                              {
+                                name: "zoneId",
+                                label: "Zone",
+                                type: "select",
+                                defaultValue: t.zoneId ?? "",
+                                options: [
+                                  { value: "", label: "Toàn dự án" },
+                                  ...props.zones.map((z) => ({ value: z.id, label: `${z.zoneCode} — ${z.zoneName}` })),
+                                ],
+                                fullWidth: true,
+                              },
+                            ]}
+                            deleteAction={deleteProjectTaskAction}
+                            deleteConfirmText={`Xoá đầu việc "${t.title}"?`}
+                          />
+                        )}
                       </span>
                     </div>
                     <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
@@ -556,11 +936,52 @@ export function ProjectTabs(props: ProjectTabsProps) {
                         key={ord.id}
                         className="rounded-lg border border-slate-100 bg-slate-50 p-3"
                       >
-                        <div className="flex justify-between font-semibold text-slate-900">
+                        <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-slate-900">
                           <span>
                             {ord.orderNo} — {ord.subcontractor.name}
                           </span>
-                          <span>{formatVnd(ord.contractAmount)}</span>
+                          <span className="flex items-center gap-2">
+                            {formatVnd(ord.contractAmount)}
+                            {props.canEditField && (
+                              <EditModalButton
+                                title={`Sửa giao khoán ${ord.orderNo}`}
+                                description={`Thầu phụ: ${ord.subcontractor.name}`}
+                                action={updateSubcontractOrderAction}
+                                hiddenFields={{ id: ord.id }}
+                                fields={[
+                                  {
+                                    name: "scopeDescription",
+                                    label: "Phạm vi công việc *",
+                                    type: "textarea",
+                                    defaultValue: ord.scopeDescription,
+                                    required: true,
+                                    fullWidth: true,
+                                  },
+                                  {
+                                    name: "pricingMode",
+                                    label: "Hình thức khoán *",
+                                    type: "select",
+                                    options: [
+                                      { value: "UNIT_RATE", label: "Khoán theo đơn giá" },
+                                      { value: "LUMP_SUM", label: "Khoán trọn gói" },
+                                    ],
+                                    defaultValue: ord.pricingMode,
+                                    required: true,
+                                  },
+                                  {
+                                    name: "contractAmount",
+                                    label: "Giá trị khoán (VNĐ) *",
+                                    type: "number",
+                                    min: 0,
+                                    defaultValue: ord.contractAmount,
+                                    required: true,
+                                  },
+                                ]}
+                                deleteAction={deleteSubcontractOrderAction}
+                                deleteConfirmText={`Xoá giao khoán ${ord.orderNo}?`}
+                              />
+                            )}
+                          </span>
                         </div>
                         <p className="mt-1 text-slate-600">{ord.scopeDescription}</p>
                         <p className="mt-1 text-emerald-700">
@@ -757,15 +1178,19 @@ function SectionBlock({
   sectionCode,
   sectionTitle,
   lines,
+  zones,
+  canEdit,
 }: {
   sectionCode: string;
   sectionTitle: string;
   lines: NonNullable<ProjectTabsProps["boq"]>["lines"];
+  zones: ProjectTabsProps["zones"];
+  canEdit: boolean;
 }) {
   return (
     <>
       <tr className="bg-slate-100/80 font-semibold text-slate-900">
-        <td colSpan={7} className="px-4 py-2 text-xs uppercase tracking-wide">
+        <td colSpan={canEdit ? 8 : 7} className="px-4 py-2 text-xs uppercase tracking-wide">
           {sectionCode}. {sectionTitle}
         </td>
       </tr>
@@ -798,6 +1223,47 @@ function SectionBlock({
           <td className="px-4 py-2.5 text-right font-semibold text-slate-900">
             {formatVnd(line.lineTotal)}
           </td>
+          {canEdit && (
+            <td className="whitespace-nowrap px-4 py-2.5 text-right">
+              <EditModalButton
+                title={`Sửa dòng BOQ — ${line.item.sku}`}
+                description={`${line.item.name} (${line.uom})`}
+                action={updateBoqLineAction}
+                hiddenFields={{ id: line.id }}
+                fields={[
+                  { name: "qty", label: "Số lượng *", type: "number", min: 0, defaultValue: line.qty, required: true },
+                  {
+                    name: "wastagePct",
+                    label: "Hao hụt (%)",
+                    type: "number",
+                    min: 0,
+                    max: 50,
+                    defaultValue: Math.round(line.wastagePct * 10000) / 100,
+                  },
+                  {
+                    name: "unitSellPrice",
+                    label: "Đơn giá bán (VNĐ) *",
+                    type: "number",
+                    min: 0,
+                    defaultValue: line.unitSellPrice,
+                    required: true,
+                  },
+                  {
+                    name: "zoneId",
+                    label: "Zone áp dụng",
+                    type: "select",
+                    defaultValue: line.zoneId ?? "",
+                    options: [
+                      { value: "", label: "Chung dự án" },
+                      ...zones.map((z) => ({ value: z.id, label: `${z.zoneCode} — ${z.zoneName}` })),
+                    ],
+                  },
+                ]}
+                deleteAction={deleteBoqLineAction}
+                deleteConfirmText={`Xoá dòng BOQ ${line.item.sku} — ${line.item.name}?`}
+              />
+            </td>
+          )}
         </tr>
       ))}
     </>

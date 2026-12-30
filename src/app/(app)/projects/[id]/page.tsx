@@ -30,12 +30,12 @@ export default async function ProjectDetailPage({
     notFound();
   }
 
-  const canCollectPayment =
-    session?.user.role === "DIRECTOR" || session?.user.role === "ACCOUNTING";
+  const role = session.user.role;
+  const canCollectPayment = role === "DIRECTOR" || role === "ACCOUNTING";
   const canEditProject =
-    session.user.role === "DIRECTOR" ||
-    session.user.role === "SALES" ||
-    (session.user.role === "PM_SITE" && memberRole === "PM");
+    role === "DIRECTOR" ||
+    role === "SALES" ||
+    (role === "PM_SITE" && memberRole === "PM");
 
   const {
     project,
@@ -114,7 +114,13 @@ export default async function ProjectDetailPage({
         boq={activeBoq}
         catalogItems={catalogItems}
         explodedMaterials={explodedMaterials}
-        contracts={project.contracts}
+        contracts={project.contracts.map((c) => ({
+          ...c,
+          milestones: c.milestones.map((m) => ({
+            ...m,
+            dueDate: m.dueDate ? m.dueDate.toISOString() : null,
+          })),
+        }))}
         subcontractors={subcontractors}
         subcontractOrders={project.subcontractOrders}
         tasks={project.tasks}
@@ -129,6 +135,12 @@ export default async function ProjectDetailPage({
         }))}
         finance={finance}
         canCollectPayment={canCollectPayment}
+        canEditPlan={role === "DIRECTOR" || role === "DESIGN" || role === "PM_SITE"}
+        canEditCommercial={role === "DIRECTOR" || role === "SALES"}
+        canEditMilestones={role === "DIRECTOR" || role === "SALES" || role === "ACCOUNTING"}
+        canEditField={role === "DIRECTOR" || role === "PM_SITE"}
+        canApproveVo={role === "DIRECTOR"}
+        canDeleteContract={role === "DIRECTOR"}
       />
     </div>
   );
