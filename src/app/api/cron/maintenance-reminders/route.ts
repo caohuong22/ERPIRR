@@ -1,8 +1,15 @@
+import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
 import { runMaintenanceReminderScan } from "@/lib/maintenance-reminders";
 
 export const dynamic = "force-dynamic";
+
+function safeSecretEqual(actual: string, expected: string): boolean {
+  const a = Buffer.from(actual);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 
 /**
  * Cron endpoint nhắc bảo trì: gọi định kỳ hằng ngày (VD cron: 0 1 * * *).
@@ -12,7 +19,7 @@ async function handle(request: Request) {
   const secret = process.env.CRON_SECRET;
   const authHeader = request.headers.get("authorization") ?? "";
   let authorized = false;
-  if (secret && authHeader === `Bearer ${secret}`) {
+  if (secret && safeSecretEqual(authHeader, `Bearer ${secret}`)) {
     authorized = true;
   } else {
     const session = await getSession();

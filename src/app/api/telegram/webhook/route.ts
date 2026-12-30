@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { writeAudit } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import {
@@ -90,6 +91,12 @@ interface TelegramUpdate {
   };
 }
 
+function safeSecretEqual(actual: string, expected: string): boolean {
+  const a = Buffer.from(actual);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 export async function POST(request: Request) {
   const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
   if (!secret) {
@@ -99,7 +106,7 @@ export async function POST(request: Request) {
     );
   }
   const headerSecret = request.headers.get("x-telegram-bot-api-secret-token") ?? "";
-  if (headerSecret !== secret) {
+  if (!safeSecretEqual(headerSecret, secret)) {
     return new Response("Unauthorized", { status: 401 });
   }
 

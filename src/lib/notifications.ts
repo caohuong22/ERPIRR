@@ -16,10 +16,11 @@ export interface NotificationActor {
   name: string;
 }
 
-type DbLike = Pick<typeof prisma, "notification">;
+type DbLike = Pick<typeof prisma, "notification"> & Partial<Pick<typeof prisma, "user">>;
 
 /**
- * Tạo thông báo in-app cho danh sách vai trò. Mỗi vai trò nhận 1 bản ghi.
+ * Tạo thông báo in-app theo từng người dùng đang hoạt động thuộc danh sách vai trò
+ * để mỗi người có trạng thái đã đọc (readAt) độc lập.
  * Bỏ qua lỗi trùng dedupeKey (P2002) để gọi lại nhiều lần vẫn an toàn.
  */
 export async function notifyRoles(
@@ -28,6 +29,42 @@ export async function notifyRoles(
   db: DbLike = prisma
 ) {
   const uniqueRoles = Array.from(new Set(roles));
+  if (uniqueRoles.length === 0) return;
+
+  if (db.user && typeof db.user.findMany === "function") {
+    try {
+      const recipients = await db.user.findMany({
+        where: { role: { in: uniqueRoles }, isActive: true },
+        select: { id: true, role: true },
+      });
+      if (recipients.length > 0) {
+        for (const recipient of recipients) {
+          const dedupeKey = payload.dedupeKey ? `${payload.dedupeKey}:${recipient.id}` : null;
+          try {
+            await db.notification.create({
+              data: {
+                userId: recipient.id,
+                role: recipient.role,
+                title: payload.title,
+                message: payload.message,
+                link: payload.link ?? null,
+                level: payload.level ?? "INFO",
+                dedupeKey,
+              },
+            });
+          } catch (error) {
+            if ((error as { code?: string }).code !== "P2002") {
+              console.error("[notifyRoles] Không gửi được thông báo:", error);
+            }
+          }
+        }
+        return;
+      }
+    } catch (error) {
+      console.error("[notifyRoles] Không tra cứu được danh sách người nhận:", error);
+    }
+  }
+
   for (const role of uniqueRoles) {
     const dedupeKey = payload.dedupeKey ? `${payload.dedupeKey}:${role}` : null;
     try {

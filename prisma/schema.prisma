@@ -650,7 +650,7 @@ model StockBalance {
 model StockMovement {
   id              String              @id @default(cuid())
   docNo           String              @unique
-  movementType    String              // GRN_PO | ISSUE_PROJECT | RETURN_PROJECT | TRANSFER | ADJUSTMENT
+  movementType    String              // GRN_PO | ISSUE_PROJECT | RETURN_PROJECT | TRANSFER | ADJUST
   fromWarehouseId String?
   fromWarehouse   Warehouse?          @relation("FromWarehouse", fields: [fromWarehouseId], references: [id])
   toWarehouseId   String?

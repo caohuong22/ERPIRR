@@ -70,7 +70,7 @@ function workerAuditSnapshot(w: {
 }
 
 export async function createWorkerAction(formData: FormData) {
-  const user = await requireRole(["DIRECTOR", "DESIGN", "PM_SITE"]);
+  const user = await requireRole(["DIRECTOR", "ACCOUNTING"]);
   if (!user) {
     return { ok: false, error: ACCESS_DENIED_MESSAGE };
   }
@@ -110,7 +110,7 @@ export async function createWorkerAction(formData: FormData) {
     padStart: 2,
   });
 
-  await prisma.worker.create({
+  const createdWorker = await prisma.worker.create({
     data: {
       code,
       fullName: d.fullName.trim(),
@@ -130,12 +130,21 @@ export async function createWorkerAction(formData: FormData) {
     },
   });
 
+  await writeAudit({
+    actor: user,
+    action: "WORKER_CREATED",
+    entityType: "WORKER",
+    entityId: createdWorker.id,
+    summary: `${user.name} thêm nhân công ${createdWorker.code} — ${createdWorker.fullName}`,
+    metadata: workerAuditSnapshot(createdWorker),
+  });
+
   revalidateAllWorkforcePaths();
   return { ok: true };
 }
 
 export async function updateWorkerAction(formData: FormData) {
-  const user = await requireRole(["DIRECTOR", "DESIGN", "PM_SITE"]);
+  const user = await requireRole(["DIRECTOR", "ACCOUNTING"]);
   if (!user) {
     return { ok: false, error: ACCESS_DENIED_MESSAGE };
   }
@@ -208,7 +217,7 @@ export async function updateWorkerAction(formData: FormData) {
 }
 
 export async function toggleWorkerActiveAction(formData: FormData): Promise<void> {
-  const user = await requireRole(["DIRECTOR", "DESIGN", "PM_SITE"]);
+  const user = await requireRole(["DIRECTOR", "ACCOUNTING"]);
   if (!user) return;
 
   const workerId = String(formData.get("workerId") ?? "");
@@ -314,7 +323,7 @@ const subcontractorSchema = z.object({
 });
 
 export async function createSubcontractorAction(formData: FormData) {
-  const user = await requireRole(["DIRECTOR", "DESIGN", "PM_SITE"]);
+  const user = await requireRole(["DIRECTOR", "PM_SITE", "ACCOUNTING"]);
   if (!user) {
     return { ok: false, error: ACCESS_DENIED_MESSAGE };
   }
@@ -400,7 +409,7 @@ const subcontractorUpdateSchema = z.object({
 });
 
 export async function updateSubcontractorAction(formData: FormData) {
-  const user = await requireRole(["DIRECTOR", "DESIGN", "PM_SITE"]);
+  const user = await requireRole(["DIRECTOR", "PM_SITE", "ACCOUNTING"]);
   if (!user) return { ok: false, error: ACCESS_DENIED_MESSAGE };
   const parsed = subcontractorUpdateSchema.safeParse({
     id: formData.get("id"),
@@ -438,7 +447,7 @@ export async function updateSubcontractorAction(formData: FormData) {
 }
 
 export async function deleteSubcontractorAction(formData: FormData) {
-  const user = await requireRole(["DIRECTOR", "DESIGN", "PM_SITE"]);
+  const user = await requireRole(["DIRECTOR"]);
   if (!user) return { ok: false, error: ACCESS_DENIED_MESSAGE };
   const id = String(formData.get("id") ?? "").trim();
   if (!id) return { ok: false, error: "Thiếu đội thi công cần xoá" };
@@ -506,7 +515,7 @@ export async function updateWorkItemCatalogAction(formData: FormData) {
 }
 
 export async function deleteWorkItemCatalogAction(formData: FormData) {
-  const user = await requireRole(["DIRECTOR", "DESIGN", "PM_SITE"]);
+  const user = await requireRole(["DIRECTOR"]);
   if (!user) return { ok: false, error: ACCESS_DENIED_MESSAGE };
   const id = String(formData.get("id") ?? "").trim();
   if (!id) return { ok: false, error: "Thiếu công tác cần xoá" };

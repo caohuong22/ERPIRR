@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useState, useTransition } from "react";
 import { Plus } from "lucide-react";
 import { createProjectAction } from "@/app/actions";
 
@@ -31,6 +32,21 @@ interface AliasSuggestion {
   provinceShortCode: string;
 }
 
+function CreatePrefillSync({
+  onPrefill,
+}: {
+  onPrefill: (data: { name: string | null; customerId: string | null }) => void;
+}) {
+  const searchParams = useSearchParams();
+  const shouldOpen = searchParams.get("newProject") === "1";
+  const name = searchParams.get("name");
+  const customerId = searchParams.get("customerId");
+  useEffect(() => {
+    if (shouldOpen) onPrefill({ name, customerId });
+  }, [shouldOpen, name, customerId, onPrefill]);
+  return null;
+}
+
 export function ProjectCreateForm({
   customers,
   provinces,
@@ -41,6 +57,8 @@ export function ProjectCreateForm({
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+  const [prefillName, setPrefillName] = useState("");
+  const [prefillCustomerId, setPrefillCustomerId] = useState("");
   const [provinceCode, setProvinceCode] = useState<string>(
     provinces[0] ? String(provinces[0].code) : ""
   );
@@ -48,6 +66,17 @@ export function ProjectCreateForm({
   const [communeCode, setCommuneCode] = useState("");
   const [aliasQuery, setAliasQuery] = useState("");
   const [suggestions, setSuggestions] = useState<AliasSuggestion[]>([]);
+
+  const handlePrefill = useCallback(
+    ({ name, customerId }: { name: string | null; customerId: string | null }) => {
+      setOpen(true);
+      if (name) setPrefillName(name);
+      if (customerId && customers.some((c) => c.id === customerId)) {
+        setPrefillCustomerId(customerId);
+      }
+    },
+    [customers]
+  );
 
   useEffect(() => {
     if (!provinceCode) {
@@ -103,6 +132,9 @@ export function ProjectCreateForm({
 
   return (
     <div>
+      <Suspense fallback={null}>
+        <CreatePrefillSync onPrefill={handlePrefill} />
+      </Suspense>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
@@ -144,6 +176,8 @@ export function ProjectCreateForm({
               <input
                 name="name"
                 required
+                value={prefillName}
+                onChange={(e) => setPrefillName(e.target.value)}
                 placeholder="VD: Hệ thống tưới cảnh quan Resort Hồ Tràm"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
               />
@@ -170,6 +204,8 @@ export function ProjectCreateForm({
               <select
                 name="customerId"
                 required
+                value={prefillCustomerId || customers[0]?.id || ""}
+                onChange={(e) => setPrefillCustomerId(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
               >
                 {customers.map((c) => (

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import {
   bulkAcceptTransfersAction,
   bulkDisburseAdvancesAction,
@@ -90,7 +91,16 @@ export function AdvancesGrid({
       id: "requestNo",
       header: "Số phiếu",
       value: (r) => r.requestNo,
-      cell: (r) => <span className="font-mono text-xs font-bold text-slate-900">{r.requestNo}</span>,
+      cell: (r) => (
+        <Link
+          href={`/print/advance/${r.id}`}
+          target="_blank"
+          onClick={(e) => e.stopPropagation()}
+          className="font-mono text-xs font-bold text-emerald-700 hover:underline"
+        >
+          {r.requestNo}
+        </Link>
+      ),
     },
     {
       id: "engineerName",
@@ -103,7 +113,15 @@ export function AdvancesGrid({
       header: "Dự án",
       value: (r) => r.projectCode,
       groupable: true,
-      cell: (r) => <span className="font-mono text-xs text-slate-700">{r.projectCode}</span>,
+      cell: (r) => (
+        <Link
+          href={`/projects?q=${encodeURIComponent(r.projectCode)}`}
+          onClick={(e) => e.stopPropagation()}
+          className="font-mono text-xs font-semibold text-emerald-700 hover:underline"
+        >
+          {r.projectCode}
+        </Link>
+      ),
     },
     {
       id: "purpose",
@@ -301,7 +319,16 @@ export function ClaimsGrid({ rows, canReview }: { rows: ClaimGridRow[]; canRevie
       id: "claimNo",
       header: "Số phiếu",
       value: (r) => r.claimNo,
-      cell: (r) => <span className="font-mono text-xs font-bold text-slate-900">{r.claimNo}</span>,
+      cell: (r) => (
+        <Link
+          href={`/print/claim/${r.id}`}
+          target="_blank"
+          onClick={(e) => e.stopPropagation()}
+          className="font-mono text-xs font-bold text-emerald-700 hover:underline"
+        >
+          {r.claimNo}
+        </Link>
+      ),
     },
     {
       id: "engineerName",
@@ -314,7 +341,15 @@ export function ClaimsGrid({ rows, canReview }: { rows: ClaimGridRow[]; canRevie
       header: "Dự án",
       value: (r) => r.projectCode,
       groupable: true,
-      cell: (r) => <span className="font-mono text-xs text-slate-700">{r.projectCode}</span>,
+      cell: (r) => (
+        <Link
+          href={`/projects?q=${encodeURIComponent(r.projectCode)}`}
+          onClick={(e) => e.stopPropagation()}
+          className="font-mono text-xs font-semibold text-emerald-700 hover:underline"
+        >
+          {r.projectCode}
+        </Link>
+      ),
     },
     {
       id: "categoryName",

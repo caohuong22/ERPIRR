@@ -7,6 +7,7 @@ import { prisma } from "@/lib/db";
 import { ROLES } from "@/lib/roles";
 
 const ALLOWED_MODULES = new Set([
+  "PROJECTS",
   "WH_STOCK",
   "WH_BOQ",
   "WH_MOVES",
@@ -23,6 +24,17 @@ const ALLOWED_MODULES = new Set([
   "PROCUREMENT_INVOICES",
   "WARRANTY_TICKETS",
   "WARRANTY_RECORDS",
+  "CRM_LEADS",
+  "CRM_QUOTES",
+  "RFQ",
+  "ASSETS",
+  "REPORTS_AP",
+  "REPORTS_AR",
+  "REPORTS_BANK",
+  "REPORTS_LEDGER",
+  "REPORTS_VAT",
+  "REPORTS_BUDGET",
+  "PAYROLL",
 ]);
 
 export interface SavedModuleView {
@@ -98,6 +110,12 @@ export async function saveModuleViewAction(formData: FormData): Promise<SaveResu
     where: { userId_module_name: { userId: user.id, module: d.module, name: d.name } },
   });
   if (duplicate) return { ok: false, error: "Bạn đã có bộ lọc cùng tên trong mục này — chọn tên khác" };
+  const totalViews = await prisma.savedView.count({
+    where: { userId: user.id, module: d.module },
+  });
+  if (totalViews >= 20) {
+    return { ok: false, error: "Mỗi mục chỉ lưu tối đa 20 bộ lọc — hãy xóa bớt bộ lọc cũ." };
+  }
 
   const view = await prisma.savedView.create({
     data: {

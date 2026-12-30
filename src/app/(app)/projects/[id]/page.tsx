@@ -5,6 +5,7 @@ import { ProjectEditForm } from "@/components/project-edit-form";
 import { ProjectTabs } from "@/components/project-tabs";
 import { StatusBadge } from "@/components/status-badge";
 import { getSession } from "@/lib/auth";
+import { prisma } from "@/lib/db";
 import { formatNumber } from "@/lib/format";
 import { canAccessProject, getProjectMemberRole } from "@/lib/project-access";
 import { getProjectDetail, getProjectFormOptions } from "@/lib/queries/erp-queries";
@@ -20,10 +21,15 @@ export default async function ProjectDetailPage({
   const session = await getSession();
   if (!session) notFound();
   if (!(await canAccessProject(session.user, id))) notFound();
-  const [detail, formOptions, memberRole] = await Promise.all([
+  const [detail, formOptions, memberRole, users] = await Promise.all([
     getProjectDetail(id),
     getProjectFormOptions(),
     session.user.role === "PM_SITE" ? getProjectMemberRole(session.user.id, id) : Promise.resolve(null),
+    prisma.user.findMany({
+      where: { isActive: true },
+      select: { id: true, name: true, email: true, role: true },
+      orderBy: { name: "asc" },
+    }),
   ]);
 
   if (!detail) {
@@ -107,8 +113,20 @@ export default async function ProjectDetailPage({
         </div>
       </div>
 
+      <div className="flex flex-wrap gap-1.5 text-xs">
+        <Link href={`/warehouse?tab=boq&project=${encodeURIComponent(project.code)}`} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100">Kho &amp; định mức BOQ</Link>
+        <Link href={`/procurement?tab=mr&project=${encodeURIComponent(project.code)}`} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100">Mua hàng / PO</Link>
+        <Link href={`/wallet?project=${encodeURIComponent(project.code)}`} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100">Ví tạm ứng</Link>
+        <Link href={`/site-work?q=${encodeURIComponent(project.code)}`} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100">Nhật ký thi công</Link>
+        <Link href={`/qaqc?project=${encodeURIComponent(project.code)}`} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100">QA/QC</Link>
+        <Link href={`/warranty?project=${encodeURIComponent(project.code)}`} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100">Bảo hành</Link>
+      </div>
+
       <ProjectTabs
         projectId={project.id}
+        projectCode={project.code}
+        viewer={{ id: session.user.id, role: session.user.role }}
+        users={users}
         surveys={project.surveys}
         zones={project.zones}
         boq={activeBoq}

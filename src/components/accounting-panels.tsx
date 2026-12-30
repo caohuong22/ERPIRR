@@ -1,7 +1,6 @@
 import { Fragment } from "react";
-import { ActionButton, EditModalButton } from "@/components/edit-modal";
+import { BankReconGrid } from "@/components/erp-data-grids";
 import { ExportTableButton } from "@/components/export-table-button";
-import { reconcilePaymentAction, unreconcilePaymentAction } from "@/app/accounting-actions";
 import {
   buildAccountBalances,
   buildJournalEntries,
@@ -11,16 +10,10 @@ import { prisma } from "@/lib/db";
 import { formatCompactVnd, formatDateVi, formatVnd } from "@/lib/format";
 import { getDashboardOverview } from "@/lib/queries/erp-queries";
 
-const DIRECTION_LABELS: Record<string, string> = {
-  INBOUND_AR: "Thu (AR)",
-  OUTBOUND_AP: "Chi (AP)",
-};
-
 export async function BankReconciliationPanel() {
   const payments = await prisma.payment.findMany({
     include: { project: { select: { code: true } } },
     orderBy: { paymentDate: "desc" },
-    take: 500,
   });
   const todayIso = new Date().toISOString().slice(0, 10);
   const reconciled = payments.filter((p) => p.reconciledAt);
@@ -53,142 +46,58 @@ export async function BankReconciliationPanel() {
         </div>
       </div>
 
-      <div className="flex justify-end">
-        <ExportTableButton
-          fileName="ERPIRR-Doi-chieu-ngan-hang"
-          sheetName="DoiChieuNH"
-          headers={["Số phiếu", "Ngày", "Loại", "Dự án", "Đối tượng", "Chứng từ", "Phương thức", "Số tiền", "Mã GD NH", "Đã đối chiếu", "Người ĐC"]}
-          rows={payments.map((p) => [
-            p.paymentNo,
-            formatDateVi(p.paymentDate),
-            DIRECTION_LABELS[p.direction] ?? p.direction,
-            p.project.code,
-            p.targetName,
-            p.referenceDocNo ?? "",
-            p.paymentMethod,
-            p.direction === "INBOUND_AR" ? Math.round(p.amount) : -Math.round(p.amount),
-            p.bankRef ?? "",
-            p.reconciledAt ? formatDateVi(p.reconciledAt) : "",
-            p.reconciledBy ?? "",
-          ])}
-        />
-      </div>
-
-      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-        <table className="w-full min-w-[1000px] text-left text-sm">
-          <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-            <tr>
-              <th className="px-4 py-2.5">Số phiếu</th>
-              <th className="px-4 py-2.5">Ngày</th>
-              <th className="px-4 py-2.5">Loại</th>
-              <th className="px-4 py-2.5">Dự án</th>
-              <th className="px-4 py-2.5">Đối tượng / Chứng từ</th>
-              <th className="px-4 py-2.5 text-right">Số tiền</th>
-              <th className="px-4 py-2.5">Mã GD NH / Đối chiếu</th>
-              <th className="px-4 py-2.5 text-right">Thao tác</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {payments.length === 0 && (
-              <tr>
-                <td colSpan={8} className="px-4 py-8 text-center text-slate-500">Chưa có phiếu thu/chi nào.</td>
-              </tr>
-            )}
-            {payments.map((p) => (
-              <tr key={p.id} className="text-xs">
-                <td className="px-4 py-2.5 font-mono font-bold text-slate-800">{p.paymentNo}</td>
-                <td className="px-4 py-2.5 text-slate-600">{formatDateVi(p.paymentDate)}</td>
-                <td className="px-4 py-2.5">
-                  <span
-                    className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${
-                      p.direction === "INBOUND_AR"
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                        : "border-rose-200 bg-rose-50 text-rose-700"
-                    }`}
-                  >
-                    {DIRECTION_LABELS[p.direction] ?? p.direction}
-                  </span>
-                </td>
-                <td className="px-4 py-2.5 font-mono text-slate-700">{p.project.code}</td>
-                <td className="px-4 py-2.5 text-slate-700">
-                  {p.targetName}
-                  {p.referenceDocNo ? <span className="ml-1 text-slate-500">· {p.referenceDocNo}</span> : null}
-                  {p.notes ? <p className="text-[11px] text-slate-400">{p.notes}</p> : null}
-                </td>
-                <td className={`px-4 py-2.5 text-right font-semibold tabular-nums ${p.direction === "INBOUND_AR" ? "text-emerald-700" : "text-rose-600"}`}>
-                  {formatVnd(p.amount)}
-                </td>
-                <td className="px-4 py-2.5 text-slate-600">
-                  {p.reconciledAt ? (
-                    <>
-                      <p className="font-semibold text-emerald-700">Đã ĐC {formatDateVi(p.reconciledAt)}</p>
-                      <p className="text-[11px] text-slate-500">
-                        {p.bankRef ? `Mã GD: ${p.bankRef} · ` : ""}{p.reconciledBy}
-                      </p>
-                    </>
-                  ) : (
-                    <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] text-amber-700">Chờ đối chiếu</span>
-                  )}
-                </td>
-                <td className="px-4 py-2.5 text-right">
-                  {p.reconciledAt ? (
-                    <ActionButton
-                      action={unreconcilePaymentAction}
-                      fields={{ paymentId: p.id }}
-                      label="Bỏ ĐC"
-                      confirmText={`Bỏ đối chiếu ngân hàng phiếu ${p.paymentNo}?`}
-                      className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
-                    />
-                  ) : (
-                    <EditModalButton
-                      title={`Đối chiếu ngân hàng ${p.paymentNo}`}
-                      description={`${p.targetName} · ${formatVnd(p.amount)} · ${formatDateVi(p.paymentDate)}`}
-                      action={reconcilePaymentAction}
-                      hiddenFields={{ paymentId: p.id }}
-                      fields={[
-                        { name: "bankRef", label: "Mã giao dịch ngân hàng", placeholder: "VD: FT2612XXXX", fullWidth: true },
-                        { name: "reconciledDate", label: "Ngày đối chiếu", type: "date", defaultValue: todayIso, fullWidth: true },
-                      ]}
-                      triggerLabel="Đối chiếu"
-                      triggerClassName="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
-                      submitLabel="Xác nhận đối chiếu"
-                      showIcon={false}
-                    />
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <BankReconGrid
+        todayIso={todayIso}
+        rows={payments.map((p) => ({
+          id: p.id,
+          paymentNo: p.paymentNo,
+          paymentDate: p.paymentDate.toISOString(),
+          direction: p.direction,
+          projectCode: p.project.code,
+          targetName: p.targetName,
+          referenceDocNo: p.referenceDocNo,
+          paymentMethod: p.paymentMethod,
+          amount: p.amount,
+          notes: p.notes,
+          bankRef: p.bankRef,
+          reconciledAt: p.reconciledAt ? p.reconciledAt.toISOString() : null,
+          reconciledBy: p.reconciledBy,
+        }))}
+      />
     </div>
   );
 }
 
 export async function LedgerPanel() {
-  const [payments, expenses, invoices, ipcs] = await Promise.all([
+  const [payments, expenses, invoices, ipcs, depreciations] = await Promise.all([
     prisma.payment.findMany({
       include: { project: { select: { code: true } } },
       orderBy: { paymentDate: "desc" },
-      take: 500,
     }),
     prisma.projectExpense.findMany({
       where: { status: { in: ["APPROVED", "PAID"] } },
-      include: { project: { select: { code: true } } },
+      include: {
+        project: { select: { code: true } },
+        expenseClaim: { select: { id: true } },
+      },
       orderBy: { expenseDate: "desc" },
-      take: 500,
     }),
     prisma.purchaseInvoice.findMany({
       include: { supplier: { select: { name: true } }, project: { select: { code: true } } },
       orderBy: { createdAt: "desc" },
-      take: 500,
     }),
     prisma.invoiceIpc.findMany({
       include: { project: { select: { code: true } } },
       orderBy: { createdAt: "desc" },
-      take: 500,
+    }),
+    prisma.assetDepreciation.findMany({
+      where: { expenseId: { not: null } },
+      select: { expenseId: true },
     }),
   ]);
+  const depreciationExpenseIds = new Set(
+    depreciations.map((d) => d.expenseId).filter((id): id is string => Boolean(id))
+  );
 
   const entries = buildJournalEntries({
     payments: payments.map((p) => ({
@@ -203,16 +112,28 @@ export async function LedgerPanel() {
       referenceDocNo: p.referenceDocNo,
       projectCode: p.project.code,
     })),
-    expenses: expenses.map((e) => ({
-      id: e.id,
-      expenseNo: e.expenseNo,
-      expenseCategory: e.expenseCategory,
-      description: e.description,
-      amount: e.amount,
-      expenseDate: e.expenseDate,
-      status: e.status,
-      projectCode: e.project.code,
-    })),
+    expenses: expenses.map((e) => {
+      const sourceKind = e.expenseClaim
+        ? "CLAIM"
+        : depreciationExpenseIds.has(e.id)
+          ? "DEPRECIATION"
+          : e.description.startsWith("Vật tư bảo hành")
+            ? "WARRANTY"
+            : e.dsrId
+              ? "DSR"
+              : "OTHER";
+      return {
+        id: e.id,
+        expenseNo: e.expenseNo,
+        expenseCategory: e.expenseCategory,
+        description: e.description,
+        amount: e.amount,
+        expenseDate: e.expenseDate,
+        status: e.status,
+        projectCode: e.project.code,
+        sourceKind,
+      };
+    }),
     invoices: invoices.map((inv) => ({
       id: inv.id,
       invoiceNo: inv.invoiceNo,
@@ -368,12 +289,10 @@ export async function VatPanel() {
     prisma.purchaseInvoice.findMany({
       include: { supplier: { select: { name: true } }, project: { select: { code: true } } },
       orderBy: { createdAt: "desc" },
-      take: 500,
     }),
     prisma.invoiceIpc.findMany({
       include: { project: { select: { code: true } } },
       orderBy: { createdAt: "desc" },
-      take: 500,
     }),
     prisma.boqVersion.findMany({
       where: { status: "APPROVED" },

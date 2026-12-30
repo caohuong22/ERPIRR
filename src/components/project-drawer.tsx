@@ -303,7 +303,7 @@ function OverviewTab({ project }: { project: ProjectOverviewRow }) {
   );
 }
 
-function BoqTab({ data }: { data: ProjectDrawerData }) {
+function BoqTab({ data, projectCode }: { data: ProjectDrawerData; projectCode?: string }) {
   if (!data.boq.hasBoq) {
     return (
       <p className="rounded-xl border border-dashed border-slate-200 p-4 text-xs text-slate-500">
@@ -336,9 +336,20 @@ function BoqTab({ data }: { data: ProjectDrawerData }) {
               return (
                 <tr key={row.itemId} className="border-b border-slate-100 last:border-b-0">
                   <td className="px-3 py-2">
-                    <p className="font-semibold text-slate-800">{row.name}</p>
+                    <Link
+                      href={`/warehouse?tab=catalog&q=${encodeURIComponent(row.sku)}`}
+                      className="font-semibold text-slate-800 hover:text-emerald-700 hover:underline"
+                    >
+                      {row.name}
+                    </Link>
                     <p className="mt-0.5 font-mono text-[10px] text-slate-500">
-                      {row.sku} · {row.baseUom}
+                      <Link
+                        href={`/warehouse?tab=stock&q=${encodeURIComponent(row.sku)}${projectCode ? `&project=${encodeURIComponent(projectCode)}` : ""}`}
+                        className="hover:text-emerald-700 hover:underline"
+                      >
+                        {row.sku}
+                      </Link>{" "}
+                      · {row.baseUom}
                     </p>
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums text-slate-700">
@@ -379,7 +390,7 @@ function BoqTab({ data }: { data: ProjectDrawerData }) {
   );
 }
 
-function WalletTab({ data }: { data: ProjectDrawerData }) {
+export function WalletTab({ data }: { data: ProjectDrawerData }) {
   const summaryCards = [
     { label: "Đã tạm ứng (giải ngân)", value: formatVnd(data.walletSummary.totalAdvanced) },
     { label: "Đã duyệt chi", value: formatVnd(data.walletSummary.totalSpent) },
@@ -415,7 +426,13 @@ function WalletTab({ data }: { data: ProjectDrawerData }) {
               >
                 <div className="min-w-0">
                   <p className="font-semibold text-slate-800">
-                    <span className="font-mono text-[11px] text-emerald-700">{a.requestNo}</span>{" "}
+                    <Link
+                      href={`/print/advance/${a.id}`}
+                      target="_blank"
+                      className="font-mono text-[11px] text-emerald-700 hover:underline"
+                    >
+                      {a.requestNo}
+                    </Link>{" "}
                     · {a.engineerName}
                   </p>
                   <p className="mt-0.5 truncate text-slate-500">{a.purpose}</p>
@@ -451,7 +468,14 @@ function WalletTab({ data }: { data: ProjectDrawerData }) {
               >
                 <div className="min-w-0">
                   <p className="font-semibold text-slate-800">
-                    <span className="font-mono text-[11px] text-emerald-700">{c.claimNo}</span> ·{" "}
+                    <Link
+                      href={`/print/claim/${c.id}`}
+                      target="_blank"
+                      className="font-mono text-[11px] text-emerald-700 hover:underline"
+                    >
+                      {c.claimNo}
+                    </Link>{" "}
+                    ·{" "}
                     {c.engineerName} · {c.categoryName}
                   </p>
                   <p className="mt-0.5 truncate text-slate-500">{c.description}</p>
@@ -472,7 +496,7 @@ function WalletTab({ data }: { data: ProjectDrawerData }) {
   );
 }
 
-function SiteTab({ data }: { data: ProjectDrawerData }) {
+export function SiteTab({ data, projectId }: { data: ProjectDrawerData; projectId?: string }) {
   return (
     <div className="space-y-4">
       <section>
@@ -490,7 +514,14 @@ function SiteTab({ data }: { data: ProjectDrawerData }) {
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="font-semibold text-slate-800">
-                      <span className="font-mono text-[11px] text-emerald-700">{r.reportNo}</span> ·{" "}
+                      <Link
+                        href={`/print/dsr/${r.id}`}
+                        target="_blank"
+                        className="font-mono text-[11px] text-emerald-700 hover:underline"
+                      >
+                        {r.reportNo}
+                      </Link>{" "}
+                      ·{" "}
                       {formatDateVN(r.reportDate)}
                     </p>
                     <p className="mt-0.5 text-slate-700">
@@ -530,7 +561,17 @@ function SiteTab({ data }: { data: ProjectDrawerData }) {
               >
                 <div className="min-w-0">
                   <p className="font-semibold text-slate-800">
-                    <span className="font-mono text-[11px] text-emerald-700">{v.voNo}</span> ·{" "}
+                    {projectId ? (
+                      <Link
+                        href={`/projects/${projectId}?tab=execution`}
+                        className="font-mono text-[11px] text-emerald-700 hover:underline"
+                      >
+                        {v.voNo}
+                      </Link>
+                    ) : (
+                      <span className="font-mono text-[11px] text-emerald-700">{v.voNo}</span>
+                    )}{" "}
+                    ·{" "}
                     {VO_REASON_LABELS[v.reason] ?? v.reason}
                   </p>
                   <p className="mt-0.5 text-slate-700">{v.description}</p>
@@ -552,7 +593,7 @@ function SiteTab({ data }: { data: ProjectDrawerData }) {
   );
 }
 
-function CommentsTab({
+export function CommentsTab({
   projectId,
   comments,
   viewer,
@@ -668,7 +709,7 @@ function CommentsTab({
   );
 }
 
-function MembersTab({
+export function MembersTab({
   projectId,
   members,
   users,
@@ -958,7 +999,7 @@ function MembersTab({
   );
 }
 
-function AuditTab({ logs }: { logs: ProjectDrawerData["auditLogs"] }) {
+export function AuditTab({ logs }: { logs: ProjectDrawerData["auditLogs"] }) {
   if (logs.length === 0) {
     return (
       <p className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
@@ -1112,7 +1153,7 @@ export function ProjectDrawer({
           </div>
         </div>
 
-        <div className="flex gap-1 overflow-x-auto border-b border-slate-200 px-3">
+        <div role="tablist" aria-label="Thông tin liên kết dự án" className="flex gap-1 overflow-x-auto border-b border-slate-200 px-3">
           {TABS.map((t) => {
             const active = tab === t.id;
             const count = tabCounts[t.id];
@@ -1120,6 +1161,8 @@ export function ProjectDrawer({
               <button
                 key={t.id}
                 type="button"
+                role="tab"
+                aria-selected={active}
                 onClick={() => setTab(t.id)}
                 className={`whitespace-nowrap border-b-2 px-2.5 py-2.5 text-xs font-semibold transition-colors ${
                   active
@@ -1141,11 +1184,11 @@ export function ProjectDrawer({
             <DataPlaceholder loading={loading} error={loadError} />
           )}
 
-          {tab === "boq" && data && <BoqTab data={data} />}
+          {tab === "boq" && data && <BoqTab data={data} projectCode={project.code} />}
 
           {tab === "wallet" && data && <WalletTab data={data} />}
 
-          {tab === "site" && data && <SiteTab data={data} />}
+          {tab === "site" && data && <SiteTab data={data} projectId={project.id} />}
 
           {tab === "comments" && data && (
             <CommentsTab
@@ -1180,25 +1223,39 @@ export function ProjectDrawer({
               <ExternalLink className="h-3.5 w-3.5" />
             </Link>
             <Link
-              href="/warehouse"
+              href={`/warehouse?tab=boq&project=${encodeURIComponent(project.code)}`}
               onClick={onClose}
               className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100"
             >
               Kho & định mức BOQ
             </Link>
             <Link
-              href="/wallet"
+              href={`/procurement?tab=mr&project=${encodeURIComponent(project.code)}`}
+              onClick={onClose}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100"
+            >
+              Mua hàng / PO
+            </Link>
+            <Link
+              href={`/wallet?project=${encodeURIComponent(project.code)}`}
               onClick={onClose}
               className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100"
             >
               Ví tạm ứng
             </Link>
             <Link
-              href="/site-work"
+              href={`/site-work?q=${encodeURIComponent(project.code)}`}
               onClick={onClose}
               className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100"
             >
               Nhật ký thi công
+            </Link>
+            <Link
+              href={`/qaqc?project=${encodeURIComponent(project.code)}`}
+              onClick={onClose}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100"
+            >
+              QA/QC
             </Link>
           </div>
         </div>

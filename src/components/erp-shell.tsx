@@ -15,39 +15,73 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
-  PackageCheck,
   Scale,
+  ShieldCheck,
+  ShoppingCart,
   Target,
   Users,
   UserCog,
   Wallet,
+  Warehouse,
   X,
 } from "lucide-react";
 import { logoutAction } from "@/app/auth-actions";
 import { ROLE_LABELS } from "@/lib/roles";
 
-const NAV_ITEMS: Array<{
+interface NavItem {
   href: string;
   label: string;
   icon: typeof LayoutDashboard;
   directorOnly?: boolean;
   roles?: string[];
-}> = [
-  { href: "/", label: "Tổng quan & P&L", icon: LayoutDashboard },
-  { href: "/projects", label: "Dự án, BOQ & Hợp đồng", icon: FolderKanban },
-  { href: "/site-work", label: "Thi công Hàng ngày (DSR)", icon: HardHat },
-  { href: "/workforce", label: "Nhân công & Đội khoán", icon: Users },
-  { href: "/warehouse", label: "Kho & Danh mục Vật tư", icon: PackageCheck },
-  { href: "/procurement", label: "Mua hàng & PO", icon: PackageCheck },
-  { href: "/rfq", label: "RFQ & So sánh NCC", icon: Scale, roles: ["DIRECTOR", "PM_SITE", "WAREHOUSE", "ACCOUNTING"] },
-  { href: "/crm", label: "CRM & Báo giá", icon: Target, roles: ["DIRECTOR", "SALES"] },
-  { href: "/wallet", label: "Ví tạm ứng Kỹ sư", icon: Wallet },
-  { href: "/qaqc", label: "Form QA/QC MEPF", icon: ClipboardCheck },
-  { href: "/warranty", label: "Bảo hành & Dịch vụ O&M", icon: ClipboardCheck },
-  { href: "/assets", label: "Tài sản & Khấu hao", icon: Boxes, roles: ["DIRECTOR", "ACCOUNTING"] },
-  { href: "/payroll", label: "Bảng lương tháng", icon: HandCoins, roles: ["DIRECTOR", "ACCOUNTING"] },
-  { href: "/reports", label: "Báo cáo & Công nợ", icon: BarChart3, roles: ["DIRECTOR", "ACCOUNTING"] },
-  { href: "/staff", label: "Nhân viên & Tài khoản", icon: UserCog, directorOnly: true },
+}
+
+interface NavGroup {
+  label: string;
+  items: NavItem[];
+}
+
+const NAV_GROUPS: NavGroup[] = [
+  {
+    label: "Tổng quan & Kinh doanh",
+    items: [
+      { href: "/", label: "Tổng quan & P&L", icon: LayoutDashboard },
+      { href: "/crm", label: "CRM & Báo giá", icon: Target, roles: ["DIRECTOR", "SALES"] },
+      { href: "/projects", label: "Dự án, BOQ & Hợp đồng", icon: FolderKanban },
+    ],
+  },
+  {
+    label: "Hiện trường & Nhân sự",
+    items: [
+      { href: "/site-work", label: "Thi công Hàng ngày (DSR)", icon: HardHat },
+      { href: "/workforce", label: "Nhân công & Đội khoán", icon: Users },
+      { href: "/qaqc", label: "Form QA/QC MEPF", icon: ClipboardCheck },
+      { href: "/warranty", label: "Bảo hành & Dịch vụ O&M", icon: ShieldCheck },
+    ],
+  },
+  {
+    label: "Kho & Mua sắm",
+    items: [
+      { href: "/warehouse", label: "Kho & Danh mục Vật tư", icon: Warehouse },
+      { href: "/rfq", label: "RFQ & So sánh NCC", icon: Scale, roles: ["DIRECTOR", "PM_SITE", "WAREHOUSE", "ACCOUNTING"] },
+      { href: "/procurement", label: "Mua hàng & PO", icon: ShoppingCart },
+    ],
+  },
+  {
+    label: "Tài chính & Kế toán",
+    items: [
+      { href: "/wallet", label: "Ví tạm ứng Kỹ sư", icon: Wallet, roles: ["DIRECTOR", "ACCOUNTING", "PM_SITE", "DESIGN", "SALES"] },
+      { href: "/assets", label: "Tài sản & Khấu hao", icon: Boxes, roles: ["DIRECTOR", "ACCOUNTING"] },
+      { href: "/payroll", label: "Bảng lương tháng", icon: HandCoins, roles: ["DIRECTOR", "ACCOUNTING"] },
+      { href: "/reports", label: "Báo cáo & Công nợ", icon: BarChart3, roles: ["DIRECTOR", "ACCOUNTING"] },
+    ],
+  },
+  {
+    label: "Hệ thống",
+    items: [
+      { href: "/staff", label: "Nhân viên & Tài khoản", icon: UserCog, directorOnly: true },
+    ],
+  },
 ];
 
 interface ErpShellProps {
@@ -82,28 +116,39 @@ export function ErpShell({ user, unreadNotifications = 0, children }: ErpShellPr
   );
 
   const NavLinks = () => (
-    <nav className="flex flex-1 flex-col gap-1 overflow-y-auto px-3 py-4">
-      {NAV_ITEMS.filter(
-        (item) =>
-          (!item.directorOnly || user.role === "DIRECTOR") &&
-          (!item.roles || item.roles.includes(user.role))
-      ).map((item) => {
-        const Icon = item.icon;
-        const active = isActive(item.href);
+    <nav className="flex flex-1 flex-col gap-4 overflow-y-auto px-3 py-4">
+      {NAV_GROUPS.map((group) => {
+        const visibleItems = group.items.filter(
+          (item) =>
+            (!item.directorOnly || user.role === "DIRECTOR") &&
+            (!item.roles || item.roles.includes(user.role))
+        );
+        if (visibleItems.length === 0) return null;
         return (
-          <Link
-            key={item.href}
-            href={item.href}
-            onClick={() => setMobileOpen(false)}
-            className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
-              active
-                ? "bg-emerald-600 text-white shadow-sm"
-                : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-            }`}
-          >
-            <Icon className="h-4 w-4 shrink-0" />
-            <span>{item.label}</span>
-          </Link>
+          <div key={group.label} className="space-y-1">
+            <p className="px-3 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              {group.label}
+            </p>
+            {visibleItems.map((item) => {
+              const Icon = item.icon;
+              const active = isActive(item.href);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={() => setMobileOpen(false)}
+                  className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                    active
+                      ? "bg-emerald-600 text-white shadow-sm"
+                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span>{item.label}</span>
+                </Link>
+              );
+            })}
+          </div>
         );
       })}
     </nav>

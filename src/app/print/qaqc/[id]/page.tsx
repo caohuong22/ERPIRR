@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 const QAQC_TYPE_LABELS: Record<string, string> = {
   SUBMITTAL: "Submittal vật tư",
   MIR: "MIR — Kiểm tra vật tư",
-  WIR: "WIR — Nghiệm thu lắp đặt",
+  WIR: "WIR — Nghiệm thu công việc bị che khuất",
   PRESSURE_TEST: "Thử áp đường ống",
   COMMISSIONING: "Chạy thử / Commissioning",
   HANDOVER: "Biên bản bàn giao",
@@ -22,8 +22,16 @@ const PAYLOAD_LABELS: Record<string, string> = {
   durationMinutes: "Thời gian giữ áp (phút)",
   result: "Kết quả",
   measuredFlowM3h: "Lưu lượng đo (m³/h)",
-  controllerProgram: "Chương trình bộ điều khiển",
+  controllerProgram: "Lịch tưới cài đặt trên tủ",
   coverageCheck: "Kiểm tra độ phủ",
+  specItem: "Vật tư / Thiết bị trình duyệt",
+  specBrand: "Hãng / Model / Catalogue",
+  lotRef: "Số lô / CO-CQ / Phiếu giao",
+  inspectedQty: "Số lượng / Quy cách kiểm tra",
+  hiddenWork: "Hạng mục bị che khuất",
+  elevationSpec: "Độ sâu / Quy cách lắp đặt",
+  asBuiltDocs: "Hồ sơ / Bản vẽ hoàn công",
+  omGuide: "Hướng dẫn vận hành & bảo trì",
 };
 
 const STATUS_LABELS: Record<string, string> = {

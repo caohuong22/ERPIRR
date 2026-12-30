@@ -104,6 +104,92 @@ describe("accounting", () => {
     expect(acc154?.debit).toBe(55_000_000);
   });
 
+  it("hạch toán đúng TK 141 cho tạm ứng/hoàn ứng kỹ sư và TK đối ứng theo nguồn chi phí", () => {
+    const entries = buildJournalEntries({
+      payments: [
+        {
+          id: "adv1",
+          paymentNo: "PC-ADV-01",
+          direction: "OUTBOUND_AP",
+          targetType: "ENGINEER",
+          targetName: "Kỹ sư A",
+          amount: 10_000_000,
+          paymentMethod: "BANK_TRANSFER",
+          paymentDate: date,
+          projectCode: "DA-01",
+        },
+        {
+          id: "ref1",
+          paymentNo: "PT-REF-01",
+          direction: "INBOUND_AR",
+          targetType: "ENGINEER",
+          targetName: "Kỹ sư A",
+          amount: 2_000_000,
+          paymentMethod: "CASH",
+          paymentDate: date,
+          projectCode: "DA-01",
+        },
+      ],
+      expenses: [
+        {
+          id: "e-claim",
+          expenseNo: "CP-1",
+          expenseCategory: "TRAVEL",
+          description: "Xăng xe",
+          amount: 1_000_000,
+          expenseDate: date,
+          status: "APPROVED",
+          sourceKind: "CLAIM",
+        },
+        {
+          id: "e-dep",
+          expenseNo: "CP-2",
+          expenseCategory: "EQUIPMENT_RENTAL",
+          description: "Khấu hao TS-01",
+          amount: 3_000_000,
+          expenseDate: date,
+          status: "APPROVED",
+          sourceKind: "DEPRECIATION",
+        },
+        {
+          id: "e-war",
+          expenseNo: "CP-3",
+          expenseCategory: "SITE_OVERHEAD",
+          description: "Vật tư bảo hành",
+          amount: 500_000,
+          expenseDate: date,
+          status: "APPROVED",
+          sourceKind: "WARRANTY",
+        },
+        {
+          id: "e-dsr",
+          expenseNo: "CP-4",
+          expenseCategory: "SITE_MISC",
+          description: "Chi phí DSR",
+          amount: 700_000,
+          expenseDate: date,
+          status: "APPROVED",
+          sourceKind: "DSR",
+        },
+      ],
+      invoices: [],
+      ipcs: [],
+    });
+
+    const adv = entries.find((e) => e.docNo === "PC-ADV-01");
+    expect(adv?.lines.find((l) => l.account === "141")?.debit).toBe(10_000_000);
+    expect(adv?.lines.find((l) => l.account === "112")?.credit).toBe(10_000_000);
+
+    const ref = entries.find((e) => e.docNo === "PT-REF-01");
+    expect(ref?.lines.find((l) => l.account === "111")?.debit).toBe(2_000_000);
+    expect(ref?.lines.find((l) => l.account === "141")?.credit).toBe(2_000_000);
+
+    expect(entries.find((e) => e.docNo === "CP-1")?.lines.find((l) => l.account === "141")?.credit).toBe(1_000_000);
+    expect(entries.find((e) => e.docNo === "CP-2")?.lines.find((l) => l.account === "214")?.credit).toBe(3_000_000);
+    expect(entries.find((e) => e.docNo === "CP-3")?.lines.find((l) => l.account === "152")?.credit).toBe(500_000);
+    expect(entries.find((e) => e.docNo === "CP-4")?.lines.find((l) => l.account === "331")?.credit).toBe(700_000);
+  });
+
   it("ước tính thuế GTGT đầu ra từ giá trị IPC đã gồm VAT", () => {
     expect(estimateOutputVat(108_000_000, 0.08)).toBe(8_000_000);
     expect(estimateOutputVat(110_000_000, 0.1)).toBe(10_000_000);

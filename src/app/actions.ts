@@ -644,6 +644,15 @@ export async function approveDailySiteReportAction(formData: FormData) {
   if (!(await canAccessProject(user, dsr.projectId))) {
     return { ok: false, error: "Bạn chưa được phân công vào dự án này." };
   }
+  if (user.role === "PM_SITE") {
+    const memberRole = await getProjectMemberRole(user.id, dsr.projectId);
+    if (memberRole !== "PM") {
+      return { ok: false, error: "Chỉ Giám đốc hoặc PM phụ trách dự án được duyệt nhật ký thi công." };
+    }
+    if (dsr.createdBy === user.name) {
+      return { ok: false, error: "Không thể tự duyệt nhật ký thi công do chính mình lập — cần Giám đốc hoặc PM khác duyệt." };
+    }
+  }
   if (dsr.status !== "SUBMITTED") {
     return { ok: false, error: "DSR đã được duyệt hoặc không ở trạng thái chờ duyệt" };
   }
@@ -733,6 +742,15 @@ export async function rejectDailySiteReportAction(formData: FormData) {
   if (!dsr) return { ok: false, error: "Không tìm thấy phiếu DSR" };
   if (!(await canAccessProject(user, dsr.projectId))) {
     return { ok: false, error: "Bạn chưa được phân công vào dự án này." };
+  }
+  if (user.role === "PM_SITE") {
+    const memberRole = await getProjectMemberRole(user.id, dsr.projectId);
+    if (memberRole !== "PM") {
+      return { ok: false, error: "Chỉ Giám đốc hoặc PM phụ trách dự án được từ chối nhật ký thi công." };
+    }
+    if (dsr.createdBy === user.name) {
+      return { ok: false, error: "Không thể tự từ chối nhật ký thi công do chính mình lập." };
+    }
   }
   if (dsr.status !== "SUBMITTED") {
     return { ok: false, error: "Chỉ từ chối được DSR đang chờ duyệt (SUBMITTED)" };
@@ -1237,16 +1255,32 @@ export async function createStockMovementAction(formData: FormData) {
             ? data.warehouseId
             : null;
 
-      // Kiểm tra tồn kho nguồn trước khi trừ
+      // Kiểm tra tồn khả dụng (trừ phần đang giữ chỗ) và trừ tồn nguyên tử trong cùng transaction
       if (decreasesStock) {
         for (const line of linesToCreate) {
           const existing = await tx.stockBalance.findFirst({
             where: { warehouseId: data.warehouseId, itemId: line.itemId, projectId: null },
           });
           const onHand = existing?.onHandBaseQty ?? 0;
-          if (onHand < line.baseQty) {
+          const reserved = existing?.reservedBaseQty ?? 0;
+          const available = onHand - reserved;
+          if (!existing || available + 0.0001 < line.baseQty) {
             throw new StockValidationError(
-              `Tồn kho không đủ cho ${line.itemName}: cần ${line.baseQty}, hiện có ${onHand}`
+              reserved > 0
+                ? `Tồn kho khả dụng không đủ cho ${line.itemName}: cần ${line.baseQty}, hiện có ${onHand} (đang giữ chỗ ${reserved}, khả dụng ${Math.max(0, available)})`
+                : `Tồn kho không đủ cho ${line.itemName}: cần ${line.baseQty}, hiện có ${onHand}`
+            );
+          }
+          const decremented = await tx.stockBalance.updateMany({
+            where: {
+              id: existing.id,
+              onHandBaseQty: { gte: line.baseQty + reserved },
+            },
+            data: { onHandBaseQty: { decrement: line.baseQty } },
+          });
+          if (decremented.count !== 1) {
+            throw new StockValidationError(
+              `Tồn kho khả dụng của ${line.itemName} vừa thay đổi bởi giao dịch khác, vui lòng thử lại`
             );
           }
         }
@@ -1269,17 +1303,8 @@ export async function createStockMovementAction(formData: FormData) {
         },
       });
 
-      for (const line of linesToCreate) {
-        if (decreasesStock) {
-          const source = await tx.stockBalance.findFirst({
-            where: { warehouseId: data.warehouseId, itemId: line.itemId, projectId: null },
-          });
-          await tx.stockBalance.update({
-            where: { id: source!.id },
-            data: { onHandBaseQty: source!.onHandBaseQty - line.baseQty },
-          });
-        }
-        if (increasesStock) {
+      if (increasesStock) {
+        for (const line of linesToCreate) {
           const targetWh = data.movementType === "TRANSFER" ? data.toWarehouseId! : data.warehouseId;
           const target = await tx.stockBalance.findFirst({
             where: { warehouseId: targetWh, itemId: line.itemId, projectId: null },
@@ -1287,7 +1312,7 @@ export async function createStockMovementAction(formData: FormData) {
           if (target) {
             await tx.stockBalance.update({
               where: { id: target.id },
-              data: { onHandBaseQty: target.onHandBaseQty + line.baseQty },
+              data: { onHandBaseQty: { increment: line.baseQty } },
             });
           } else {
             await tx.stockBalance.create({
@@ -1349,7 +1374,7 @@ export async function createStockMovementAction(formData: FormData) {
           await notifyRoles(["DIRECTOR", "WAREHOUSE"], {
             title: `Tồn kho dưới mức tối thiểu: ${tracked.sku}`,
             message: `${tracked.name} còn ${Math.round(totalOnHand * 100) / 100} ${tracked.baseUom}, dưới mức tối thiểu ${tracked.minStock} ${tracked.baseUom}.`,
-            link: "/warehouse",
+            link: `/warehouse?tab=alerts&q=${encodeURIComponent(tracked.sku)}`,
             level: "WARNING",
             dedupeKey: `LOW_STOCK:${tracked.id}:${today}`,
           });
@@ -1378,13 +1403,21 @@ const qaqcSchema = z.object({
     "HANDOVER",
   ]),
   title: z.string().min(3, "Nhập tiêu đề biên bản"),
-  testPressureBar: z.coerce.number().optional(),
-  durationMinutes: z.coerce.number().optional(),
+  testPressureBar: z.coerce.number().min(0).max(100).optional(),
+  durationMinutes: z.coerce.number().min(0).optional(),
   result: z.enum(["ĐẠT", "KHÔNG ĐẠT"]).optional(),
-  measuredFlowM3h: z.coerce.number().optional(),
-  controllerProgram: z.string().optional(),
+  measuredFlowM3h: z.coerce.number().min(0).optional(),
+  controllerProgram: z.string().trim().optional(),
   coverageCheck: z.string().trim().optional(),
-  signedByClientName: z.string().optional(),
+  specItem: z.string().trim().optional(),
+  specBrand: z.string().trim().optional(),
+  lotRef: z.string().trim().optional(),
+  inspectedQty: z.string().trim().optional(),
+  hiddenWork: z.string().trim().optional(),
+  elevationSpec: z.string().trim().optional(),
+  asBuiltDocs: z.string().trim().optional(),
+  omGuide: z.string().trim().optional(),
+  signedByClientName: z.string().trim().optional(),
 });
 
 export async function createQaqcFormAction(formData: FormData) {
@@ -1404,6 +1437,14 @@ export async function createQaqcFormAction(formData: FormData) {
     measuredFlowM3h: formData.get("measuredFlowM3h") || undefined,
     controllerProgram: formData.get("controllerProgram") || undefined,
     coverageCheck: formData.get("coverageCheck") || undefined,
+    specItem: formData.get("specItem") || undefined,
+    specBrand: formData.get("specBrand") || undefined,
+    lotRef: formData.get("lotRef") || undefined,
+    inspectedQty: formData.get("inspectedQty") || undefined,
+    hiddenWork: formData.get("hiddenWork") || undefined,
+    elevationSpec: formData.get("elevationSpec") || undefined,
+    asBuiltDocs: formData.get("asBuiltDocs") || undefined,
+    omGuide: formData.get("omGuide") || undefined,
     signedByClientName: formData.get("signedByClientName") || undefined,
   });
 
@@ -1432,15 +1473,37 @@ export async function createQaqcFormAction(formData: FormData) {
 
   const payload: Record<string, unknown> = {};
   if (data.formType === "PRESSURE_TEST") {
-    payload.testPressureBar = data.testPressureBar ?? 7.0;
-    payload.durationMinutes = data.durationMinutes ?? 60;
-    payload.result = data.result ?? "ĐẠT";
+    if (data.testPressureBar !== undefined) payload.testPressureBar = data.testPressureBar;
+    if (data.durationMinutes !== undefined) payload.durationMinutes = data.durationMinutes;
+    if (data.result) payload.result = data.result;
+  } else if (data.formType === "COMMISSIONING") {
+    if (data.measuredFlowM3h !== undefined) payload.measuredFlowM3h = data.measuredFlowM3h;
+    if (data.controllerProgram) payload.controllerProgram = data.controllerProgram;
+    if (data.coverageCheck) payload.coverageCheck = data.coverageCheck;
+  } else if (data.formType === "SUBMITTAL") {
+    if (data.specItem) payload.specItem = data.specItem;
+    if (data.specBrand) payload.specBrand = data.specBrand;
+    if (data.result) payload.result = data.result;
+  } else if (data.formType === "MIR") {
+    if (data.lotRef) payload.lotRef = data.lotRef;
+    if (data.inspectedQty) payload.inspectedQty = data.inspectedQty;
+    if (data.result) payload.result = data.result;
+  } else if (data.formType === "WIR") {
+    if (data.hiddenWork) payload.hiddenWork = data.hiddenWork;
+    if (data.elevationSpec) payload.elevationSpec = data.elevationSpec;
+    if (data.result) payload.result = data.result;
+  } else if (data.formType === "HANDOVER") {
+    if (data.asBuiltDocs) payload.asBuiltDocs = data.asBuiltDocs;
+    if (data.omGuide) payload.omGuide = data.omGuide;
+    if (data.result) payload.result = data.result;
   }
-  if (data.formType === "COMMISSIONING") {
-    payload.measuredFlowM3h = data.measuredFlowM3h ?? 4.5;
-    payload.controllerProgram = data.controllerProgram || "05:30 AM - 15 phút";
-    payload.coverageCheck = data.coverageCheck || "Đạt độ phủ > 95%";
-  }
+
+  const nextStatus =
+    data.result === "KHÔNG ĐẠT"
+      ? "REJECTED_REWORK"
+      : data.signedByClientName
+        ? "APPROVED"
+        : "SUBMITTED";
 
   await prisma.$transaction(async (tx) => {
     const formNo = await nextDocNo(tx, prefixMap[data.formType]);
@@ -1451,7 +1514,7 @@ export async function createQaqcFormAction(formData: FormData) {
         zoneId: data.zoneId || null,
         formType: data.formType,
         title: data.title,
-        status: data.signedByClientName ? "APPROVED" : "SUBMITTED",
+        status: nextStatus,
         formPayloadJson: Object.keys(payload).length > 0 ? JSON.stringify(payload) : null,
         signedByClientName: data.signedByClientName || null,
         signedAt: data.signedByClientName ? new Date() : null,

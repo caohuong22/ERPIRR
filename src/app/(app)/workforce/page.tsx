@@ -22,7 +22,9 @@ export default async function WorkforcePage() {
   const { workers, subcontractors, workItems, settlements, projects } =
     await getWorkforceWorkspace(accessibleProjectIds);
   const role = session?.user.role ?? "";
-  const canEditSub = role === "DIRECTOR" || role === "PM_SITE";
+  const canManageWorkers = role === "DIRECTOR" || role === "ACCOUNTING";
+  const canEditSub = role === "DIRECTOR" || role === "PM_SITE" || role === "ACCOUNTING";
+  const canDeleteMaster = role === "DIRECTOR";
   const canEditWorkItem = role === "DIRECTOR" || role === "DESIGN" || role === "PM_SITE";
 
   const workerRows: WorkerGridRow[] = workers.map((w) => ({
@@ -77,7 +79,13 @@ export default async function WorkforcePage() {
         </p>
       </div>
 
-      <WorkforceForms projects={projects} workers={workers} />
+      <WorkforceForms
+        projects={projects}
+        workers={workers}
+        canManageWorkers={canManageWorkers}
+        canCreateSub={canEditSub}
+        canCreateWorkItem={canEditWorkItem}
+      />
 
       {/* Workers Directory — Smart Grid */}
       <section className="space-y-2">
@@ -89,7 +97,7 @@ export default async function WorkforcePage() {
             {workers.length} nhân công · Bấm dòng để xem lịch sử chấm công, phiếu lương &amp; tạm ứng.
           </p>
         </div>
-        <WorkersGrid rows={workerRows} />
+        <WorkersGrid rows={workerRows} canManageWorkers={canManageWorkers} />
       </section>
 
       {/* Subcontractors + Work Catalog + Settlements */}
@@ -134,7 +142,7 @@ export default async function WorkforcePage() {
                           { name: "phone", label: "Số điện thoại", defaultValue: sub.phone ?? "" },
                           { name: "bankAccount", label: "Số tài khoản", defaultValue: sub.bankAccount ?? "" },
                         ]}
-                        deleteAction={deleteSubcontractorAction}
+                        deleteAction={canDeleteMaster ? deleteSubcontractorAction : undefined}
                         deleteConfirmText={`Xoá thầu phụ ${sub.code} — ${sub.name}?`}
                       />
                     )}
@@ -220,7 +228,7 @@ export default async function WorkforcePage() {
                       { name: "defaultPieceRate", label: "Đơn giá khoán (VNĐ) *", type: "number", min: 0, defaultValue: wi.defaultPieceRate, required: true },
                       { name: "normManHours", label: "Định mức giờ công", type: "number", min: 0, defaultValue: wi.normManHours, fullWidth: true },
                     ]}
-                    deleteAction={deleteWorkItemCatalogAction}
+                    deleteAction={canDeleteMaster ? deleteWorkItemCatalogAction : undefined}
                     deleteConfirmText={`Xoá công tác ${wi.code} — ${wi.name}?`}
                   />
                 )}

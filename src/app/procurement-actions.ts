@@ -539,7 +539,7 @@ export async function receivePurchaseOrderPartialAction(formData: FormData) {
       }
 
       const updatedLines = await tx.purchaseOrderLine.findMany({ where: { poId: po.id } });
-      fullyReceived = updatedLines.every((l) => l.qty - l.receivedBaseQty <= 0.0001);
+      fullyReceived = updatedLines.every((l) => l.baseQty - l.receivedBaseQty <= 0.0001);
       await tx.purchaseOrder.update({
         where: { id: po.id },
         data: { status: fullyReceived ? "RECEIVED" : "PARTIAL_RECEIVED" },
@@ -669,7 +669,7 @@ export async function createSupplierInvoiceAction(formData: FormData) {
     await notifyRoles(["ACCOUNTING"], {
       title: `Hóa đơn NCC ${d.invoiceNo} mới`,
       message: `${supplier.name} — ${Math.round(d.amount).toLocaleString("vi-VN")} đ${vat.vatAmount > 0 ? ` (VAT ${Math.round(vat.vatAmount).toLocaleString("vi-VN")} đ)` : ""}. Hạn thanh toán cần theo dõi.`,
-      link: "/reports",
+      link: `/reports?tab=ap&q=${encodeURIComponent(d.invoiceNo)}`,
       level: "INFO",
     });
     revalidateProcurement(effectiveProjectId);
@@ -772,38 +772,59 @@ export async function voidSupplierPaymentAction(formData: FormData) {
   if (!user) return { ok: false as const, error: ACCESS_DENIED_MESSAGE };
   const id = String(formData.get("id") ?? "").trim();
   if (!id) return { ok: false as const, error: "Thiếu phiếu thanh toán NCC cần huỷ" };
-  const sp = await prisma.supplierPayment.findUnique({
-    where: { id },
-    include: {
-      invoice: {
-        include: { supplier: true, po: { select: { projectId: true } } },
-      },
-    },
-  });
-  if (!sp) return { ok: false as const, error: "Không tìm thấy phiếu thanh toán NCC" };
-  const invoice = sp.invoice;
-  const effectiveProjectId = invoice.projectId ?? invoice.po?.projectId ?? null;
-  if (effectiveProjectId && !(await canAccessProject(user, effectiveProjectId))) {
-    return { ok: false as const, error: "Bạn chưa được phân công vào dự án này." };
-  }
-  const newPaid = Math.max(0, Math.round((invoice.paidAmount - sp.amount) * 100) / 100);
-  const newStatus =
-    newPaid >= invoice.amount - 0.01 ? "PAID" : newPaid > 0.009 ? "PARTIAL_PAID" : "UNPAID";
+  let resultInfo: {
+    paymentNo: string;
+    invoiceNo: string;
+    newStatus: string;
+    effectiveProjectId: string | null;
+  } | null = null;
   try {
     await prisma.$transaction(async (tx) => {
-      await tx.purchaseInvoice.update({
-        where: { id: invoice.id },
-        data: { paidAmount: newPaid, status: newStatus },
-      });
-      await tx.payment.deleteMany({
-        where: {
-          referenceDocNo: sp.paymentNo,
-          direction: "OUTBOUND_AP",
-          targetType: "SUPPLIER",
-          ...(effectiveProjectId ? { projectId: effectiveProjectId } : {}),
+      const sp = await tx.supplierPayment.findUnique({
+        where: { id },
+        include: {
+          invoice: {
+            include: { supplier: true, po: { select: { projectId: true } } },
+          },
         },
       });
-      await tx.supplierPayment.delete({ where: { id: sp.id } });
+      if (!sp) throw new Error("Không tìm thấy phiếu thanh toán NCC");
+      const invoice = sp.invoice;
+      const effectiveProjectId = invoice.projectId ?? invoice.po?.projectId ?? null;
+      if (effectiveProjectId && !(await canAccessProject(user, effectiveProjectId))) {
+        throw new Error("Bạn chưa được phân công vào dự án này.");
+      }
+      const linkedPaymentWhere = {
+        referenceDocNo: sp.paymentNo,
+        direction: "OUTBOUND_AP",
+        targetType: "SUPPLIER",
+        ...(effectiveProjectId ? { projectId: effectiveProjectId } : {}),
+      };
+      const reconciledCount = await tx.payment.count({
+        where: { ...linkedPaymentWhere, reconciledAt: { not: null } },
+      });
+      if (reconciledCount > 0) {
+        throw new Error(
+          `Phiếu dòng tiền ${sp.paymentNo} đã đối chiếu ngân hàng — hãy bỏ đối chiếu tại Báo cáo trước khi huỷ.`
+        );
+      }
+
+      const deletedSp = await tx.supplierPayment.deleteMany({ where: { id: sp.id } });
+      if (deletedSp.count !== 1) {
+        throw new Error("Phiếu thanh toán vừa được xử lý bởi giao dịch khác");
+      }
+
+      const newPaid = Math.max(0, Math.round((invoice.paidAmount - sp.amount) * 100) / 100);
+      const newStatus =
+        newPaid >= invoice.amount - 0.01 ? "PAID" : newPaid > 0.009 ? "PARTIAL_PAID" : "UNPAID";
+      const updatedInv = await tx.purchaseInvoice.updateMany({
+        where: { id: invoice.id, paidAmount: invoice.paidAmount },
+        data: { paidAmount: newPaid, status: newStatus },
+      });
+      if (updatedInv.count !== 1) {
+        throw new Error("Công nợ hóa đơn vừa thay đổi bởi giao dịch khác, vui lòng thử lại");
+      }
+      await tx.payment.deleteMany({ where: linkedPaymentWhere });
       await writeAudit(
         {
           actor: user,
@@ -822,12 +843,19 @@ export async function voidSupplierPaymentAction(formData: FormData) {
         },
         tx
       );
+      resultInfo = {
+        paymentNo: sp.paymentNo,
+        invoiceNo: invoice.invoiceNo,
+        newStatus,
+        effectiveProjectId,
+      };
     });
   } catch (error) {
     return { ok: false as const, error: error instanceof Error ? error.message : "Không huỷ được phiếu thanh toán" };
   }
-  revalidateProcurement(effectiveProjectId);
-  return { ok: true as const, message: `Đã huỷ phiếu thanh toán ${sp.paymentNo} — HĐ ${invoice.invoiceNo} quay lại công nợ ${newStatus === "UNPAID" ? "chưa thanh toán" : newStatus === "PARTIAL_PAID" ? "thanh toán một phần" : "đã thanh toán"}` };
+  const info = resultInfo!;
+  revalidateProcurement(info.effectiveProjectId);
+  return { ok: true as const, message: `Đã huỷ phiếu thanh toán ${info.paymentNo} — HĐ ${info.invoiceNo} quay lại công nợ ${info.newStatus === "UNPAID" ? "chưa thanh toán" : info.newStatus === "PARTIAL_PAID" ? "thanh toán một phần" : "đã thanh toán"}` };
 }
 
 export async function updateSupplierAction(formData: FormData) {

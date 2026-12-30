@@ -20,7 +20,7 @@ const leadSchema = z.object({
   name: z.string().trim().min(2, "Nhập tên khách hàng / cơ hội"),
   contactName: z.string().trim().max(100).optional(),
   phone: z.string().trim().max(30).optional(),
-  email: z.string().trim().max(120).optional(),
+  email: z.string().trim().email("Email không hợp lệ").max(120).optional(),
   source: z.enum(LEAD_SOURCES).default("REFERRAL"),
   stage: z.enum(LEAD_STAGES).default("NEW"),
   expectedValue: z.coerce.number().min(0).default(0),
@@ -112,6 +112,7 @@ export async function updateLeadAction(formData: FormData) {
       name: z.string().trim().min(2, "Nhập tên khách hàng / cơ hội"),
       contactName: z.string().trim().max(100).optional(),
       phone: z.string().trim().max(30).optional(),
+      email: z.string().trim().email("Email không hợp lệ").max(120).optional(),
       source: z.enum(LEAD_SOURCES),
       stage: z.enum(LEAD_STAGES),
       expectedValue: z.coerce.number().min(0).default(0),
@@ -119,12 +120,14 @@ export async function updateLeadAction(formData: FormData) {
       ownerName: z.string().trim().max(100).optional(),
       nextActionDate: z.string().optional(),
       notes: z.string().trim().max(1000).optional(),
+      customerId: z.string().optional(),
     })
     .safeParse({
       id: formData.get("id"),
       name: formData.get("name"),
       contactName: formData.get("contactName") || undefined,
       phone: formData.get("phone") || undefined,
+      email: formData.get("email") || undefined,
       source: formData.get("source") || "REFERRAL",
       stage: formData.get("stage") || "NEW",
       expectedValue: formData.get("expectedValue") ?? 0,
@@ -132,6 +135,7 @@ export async function updateLeadAction(formData: FormData) {
       ownerName: formData.get("ownerName") || undefined,
       nextActionDate: formData.get("nextActionDate") || undefined,
       notes: formData.get("notes") || undefined,
+      customerId: formData.get("customerId") || undefined,
     });
   if (!parsed.success) {
     return { ok: false as const, error: parsed.error.issues[0]?.message ?? "Dữ liệu cơ hội không hợp lệ" };
@@ -139,12 +143,17 @@ export async function updateLeadAction(formData: FormData) {
   const d = parsed.data;
   const existing = await prisma.crmLead.findUnique({ where: { id: d.id } });
   if (!existing) return { ok: false as const, error: "Không tìm thấy cơ hội" };
+  if (d.customerId) {
+    const customer = await prisma.customer.findUnique({ where: { id: d.customerId }, select: { id: true } });
+    if (!customer) return { ok: false as const, error: "Khách hàng liên kết không tồn tại" };
+  }
   await prisma.crmLead.update({
     where: { id: existing.id },
     data: {
       name: d.name,
       contactName: d.contactName || null,
       phone: d.phone || null,
+      email: d.email || null,
       source: d.source,
       stage: d.stage,
       expectedValue: d.expectedValue,
@@ -152,6 +161,7 @@ export async function updateLeadAction(formData: FormData) {
       ownerName: d.ownerName || null,
       nextActionDate: parseDateOrNull(d.nextActionDate),
       notes: d.notes || null,
+      customerId: d.customerId || null,
     },
   });
   await writeAudit({
@@ -247,6 +257,14 @@ export async function createQuotationAction(formData: FormData) {
   if (d.projectId && !(await canAccessProject(user, d.projectId))) {
     return { ok: false as const, error: "Bạn chưa được phân công vào dự án này." };
   }
+  if (d.leadId) {
+    const lead = await prisma.crmLead.findUnique({ where: { id: d.leadId }, select: { id: true } });
+    if (!lead) return { ok: false as const, error: "Cơ hội liên kết không tồn tại" };
+  }
+  if (d.customerId) {
+    const customer = await prisma.customer.findUnique({ where: { id: d.customerId }, select: { id: true } });
+    if (!customer) return { ok: false as const, error: "Khách hàng liên kết không tồn tại" };
+  }
   try {
     const quote = await prisma.$transaction(async (tx) => {
       const quoteNo = await nextDocNo(tx, "BG", { padStart: 4 });
@@ -265,7 +283,7 @@ export async function createQuotationAction(formData: FormData) {
         },
       });
       if (d.leadId && d.status === "SENT") {
-        await tx.crmLead.update({ where: { id: d.leadId }, data: { stage: "QUOTED" } }).catch(() => null);
+        await tx.crmLead.update({ where: { id: d.leadId }, data: { stage: "QUOTED" } });
       }
       await writeAudit(
         {
@@ -297,23 +315,26 @@ export async function updateQuotationStatusAction(formData: FormData) {
   if (!parsed.success) return { ok: false as const, error: "Trạng thái báo giá không hợp lệ" };
   const quote = await prisma.quotation.findUnique({ where: { id: parsed.data.id } });
   if (!quote) return { ok: false as const, error: "Không tìm thấy báo giá" };
-  await prisma.quotation.update({ where: { id: quote.id }, data: { status: parsed.data.status } });
-  if (quote.leadId && (parsed.data.status === "WON" || parsed.data.status === "LOST")) {
-    await prisma.crmLead
-      .update({
+  await prisma.$transaction(async (tx) => {
+    await tx.quotation.update({ where: { id: quote.id }, data: { status: parsed.data.status } });
+    if (quote.leadId && (parsed.data.status === "WON" || parsed.data.status === "LOST")) {
+      await tx.crmLead.updateMany({
         where: { id: quote.leadId },
         data: { stage: parsed.data.status, probability: parsed.data.status === "WON" ? 100 : 0 },
-      })
-      .catch(() => null);
-  }
-  await writeAudit({
-    actor: user,
-    action: "QUOTATION_STATUS_CHANGED",
-    entityType: "QUOTATION",
-    entityId: quote.id,
-    projectId: quote.projectId,
-    summary: `${user.name} cập nhật báo giá ${quote.quoteNo}: ${quote.status} → ${parsed.data.status}`,
-    metadata: { quoteNo: quote.quoteNo, from: quote.status, to: parsed.data.status },
+      });
+    }
+    await writeAudit(
+      {
+        actor: user,
+        action: "QUOTATION_STATUS_CHANGED",
+        entityType: "QUOTATION",
+        entityId: quote.id,
+        projectId: quote.projectId,
+        summary: `${user.name} cập nhật báo giá ${quote.quoteNo}: ${quote.status} → ${parsed.data.status}`,
+        metadata: { quoteNo: quote.quoteNo, from: quote.status, to: parsed.data.status },
+      },
+      tx
+    );
   });
   revalidateCrm();
   return { ok: true as const };

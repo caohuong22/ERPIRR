@@ -35,7 +35,7 @@ export async function runMaintenanceReminderScan(now = new Date()): Promise<Main
         ? `Bảo trì quá hạn — ${record.project.code}`
         : `Sắp đến hạn bảo trì — ${record.project.code}`,
       message: `${record.project.name} (HĐ ${record.contract.contractNo}): lịch bảo trì ${record.maintenanceFrequency === "MONTHLY" ? "hàng tháng" : "hàng quý"} đến hạn ngày ${dueDate}.`,
-      link: "/warranty",
+      link: `/warranty?project=${encodeURIComponent(record.project.code)}`,
       level: overdue ? "DANGER" : "WARNING",
       dedupeKey: `PM_REMINDER:${record.id}:${dueDate}`,
     });

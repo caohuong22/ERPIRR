@@ -57,6 +57,14 @@ export default async function QaqcPage() {
       measuredFlowM3h: num(parsedPayload.measuredFlowM3h),
       controllerProgram: str(parsedPayload.controllerProgram),
       coverageCheck: str(parsedPayload.coverageCheck),
+      specItem: str(parsedPayload.specItem),
+      specBrand: str(parsedPayload.specBrand),
+      lotRef: str(parsedPayload.lotRef),
+      inspectedQty: str(parsedPayload.inspectedQty),
+      hiddenWork: str(parsedPayload.hiddenWork),
+      elevationSpec: str(parsedPayload.elevationSpec),
+      asBuiltDocs: str(parsedPayload.asBuiltDocs),
+      omGuide: str(parsedPayload.omGuide),
       zones: zones
         .filter((z) => z.projectId === f.projectId)
         .map((z) => ({ id: z.id, zoneCode: z.zoneCode, zoneName: z.zoneName })),
@@ -74,7 +82,7 @@ export default async function QaqcPage() {
             Quản lý hồ sơ trình duyệt, nghiệm thu lắp đặt, thử áp đường ống và bàn giao thông số Zone.
           </p>
         </div>
-        <PrintButton />
+        {rows.length > 0 && <PrintButton label="In danh sách QA/QC" />}
       </div>
 
       <QaqcFormCreator projects={projects} zones={zones} />

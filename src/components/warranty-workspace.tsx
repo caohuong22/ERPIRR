@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { type FormEvent, useState, useTransition } from "react";
 import {
   createServiceTicketAction,
@@ -365,7 +366,15 @@ export function WarrantyWorkspace({
       header: "Dự án",
       value: (r) => r.projectCode,
       groupable: true,
-      cell: (r) => <span className="font-mono text-[11px] font-bold text-slate-700">{r.projectCode}</span>,
+      cell: (r) => (
+        <Link
+          href={`/projects?q=${encodeURIComponent(r.projectCode)}`}
+          onClick={(e) => e.stopPropagation()}
+          className="font-mono text-[11px] font-bold text-emerald-700 hover:underline"
+        >
+          {r.projectCode}
+        </Link>
+      ),
     },
     {
       id: "ticketType",

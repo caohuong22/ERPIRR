@@ -16,7 +16,7 @@ const {
     itemKitComponent: { deleteMany: vi.fn() },
     item: { update: vi.fn(), delete: vi.fn() },
     stockMovement: { create: vi.fn() },
-    stockBalance: { update: vi.fn(), create: vi.fn() },
+    stockBalance: { findFirst: vi.fn(), update: vi.fn(), updateMany: vi.fn(), create: vi.fn() },
     variationOrder: { updateMany: vi.fn(), create: vi.fn() },
     contract: { update: vi.fn() },
     projectBudget: { findFirst: vi.fn(), update: vi.fn() },
@@ -181,9 +181,8 @@ describe("warehouse-actions", () => {
     (prismaMock as unknown as Record<string, unknown>).item = {
       findUnique: vi.fn().mockResolvedValue({ id: "it1", sku: "PIPE-25", name: "Ống", baseUom: "m", standardCost: 15000 }),
     };
-    (prismaMock as unknown as Record<string, unknown>).stockBalance = {
-      findFirst: vi.fn().mockResolvedValue({ id: "bal1", onHandBaseQty: 100 }),
-    };
+    txMock.stockBalance.findFirst.mockResolvedValue({ id: "bal1", onHandBaseQty: 100, reservedBaseQty: 0 });
+    txMock.stockBalance.updateMany.mockResolvedValue({ count: 1 });
     txMock.stockMovement.create.mockResolvedValue({});
 
     const res = await adjustStockAction(
@@ -204,8 +203,8 @@ describe("warehouse-actions", () => {
         },
       }),
     });
-    expect(txMock.stockBalance.update).toHaveBeenCalledWith({
-      where: { id: "bal1" },
+    expect(txMock.stockBalance.updateMany).toHaveBeenCalledWith({
+      where: { id: "bal1", onHandBaseQty: 100 },
       data: { onHandBaseQty: 85 },
     });
   });
@@ -217,11 +216,26 @@ describe("warehouse-actions", () => {
     (prismaMock as unknown as Record<string, unknown>).item = {
       findUnique: vi.fn().mockResolvedValue({ id: "it1", sku: "PIPE-25", name: "Ống", baseUom: "m", standardCost: 15000 }),
     };
-    (prismaMock as unknown as Record<string, unknown>).stockBalance = {
-      findFirst: vi.fn().mockResolvedValue({ id: "bal1", onHandBaseQty: 100 }),
-    };
+    txMock.stockBalance.findFirst.mockResolvedValue({ id: "bal1", onHandBaseQty: 100, reservedBaseQty: 0 });
     const res = await adjustStockAction(fd({ warehouseId: "w1", itemId: "it1", newQty: "100" }));
     expect(res).toEqual({ ok: false, error: "Tồn kho thực tế không thay đổi so với hệ thống." });
+    expect(txMock.stockMovement.create).not.toHaveBeenCalled();
+  });
+
+  it("adjustStockAction chặn điều chỉnh thấp hơn lượng đang giữ chỗ", async () => {
+    (prismaMock as unknown as Record<string, unknown>).warehouse = {
+      findUnique: vi.fn().mockResolvedValue({ id: "w1", code: "KHO-TONG" }),
+    };
+    (prismaMock as unknown as Record<string, unknown>).item = {
+      findUnique: vi.fn().mockResolvedValue({ id: "it1", sku: "PIPE-25", name: "Ống", baseUom: "m", standardCost: 15000 }),
+    };
+    txMock.stockBalance.findFirst.mockResolvedValue({ id: "bal1", onHandBaseQty: 100, reservedBaseQty: 60 });
+    const res = await adjustStockAction(fd({ warehouseId: "w1", itemId: "it1", newQty: "50" }));
+    expect(res).toEqual({
+      ok: false,
+      error: "Không thể điều chỉnh tồn thấp hơn lượng đang giữ chỗ (60 m).",
+    });
+    expect(txMock.stockBalance.updateMany).not.toHaveBeenCalled();
     expect(txMock.stockMovement.create).not.toHaveBeenCalled();
   });
 });

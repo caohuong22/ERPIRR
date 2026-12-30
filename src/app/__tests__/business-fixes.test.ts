@@ -7,6 +7,7 @@ const {
   writeAuditMock,
   revalidatePathMock,
   canAccessMock,
+  getProjectMemberRoleMock,
   nextDocNoMock,
 } = vi.hoisted(() => {
   const txMock = {
@@ -28,6 +29,8 @@ const {
   };
   const prismaMock: Record<string, any> = {
     $transaction: vi.fn(),
+    notification: { create: vi.fn() },
+    user: { findMany: vi.fn() },
   };
   return {
     prismaMock,
@@ -36,6 +39,7 @@ const {
     writeAuditMock: vi.fn(),
     revalidatePathMock: vi.fn(),
     canAccessMock: vi.fn(),
+    getProjectMemberRoleMock: vi.fn(),
     nextDocNoMock: vi.fn(),
   };
 });
@@ -47,7 +51,10 @@ vi.mock("@/lib/auth", () => ({
 }));
 vi.mock("@/lib/audit", () => ({ writeAudit: writeAuditMock }));
 vi.mock("@/lib/db", () => ({ prisma: prismaMock }));
-vi.mock("@/lib/project-access", () => ({ canAccessProject: canAccessMock }));
+vi.mock("@/lib/project-access", () => ({
+  canAccessProject: canAccessMock,
+  getProjectMemberRole: getProjectMemberRoleMock,
+}));
 vi.mock("@/lib/boq", () => ({
   computeProjectBoqAllowance: vi.fn(),
   recalculateBoqVersionTotals: vi.fn(),
@@ -85,11 +92,14 @@ beforeEach(() => {
   vi.resetAllMocks();
   requireRoleMock.mockResolvedValue(director);
   canAccessMock.mockResolvedValue(true);
+  getProjectMemberRoleMock.mockResolvedValue("PM");
   prismaMock.$transaction.mockImplementation(
     async (cb: (tx: typeof txMock) => Promise<unknown>) => cb(txMock)
   );
   nextDocNoMock.mockResolvedValue("PC-2026-00001");
   writeAuditMock.mockResolvedValue(undefined);
+  prismaMock.user.findMany.mockResolvedValue([{ id: "u-dir", role: "DIRECTOR" }]);
+  prismaMock.notification.create.mockResolvedValue({ id: "notif-1" });
   txMock.payment.create.mockResolvedValue({ id: "pay-new" });
   txMock.subcontractProgress.create.mockResolvedValue({ id: "prog-new" });
 });
@@ -158,6 +168,40 @@ describe("DSR approval workflow", () => {
     expect(writeAuditMock).toHaveBeenCalledWith(
       expect.objectContaining({ action: "DAILY_SITE_REPORT_REJECTED" })
     );
+  });
+
+  it("chặn PM_SITE tự duyệt DSR do chính mình lập hoặc không phải PM dự án", async () => {
+    const pm = { id: "u-pm", name: "CHT A", email: "pm@erpirr.vn", role: "PM_SITE" };
+    requireRoleMock.mockResolvedValue(pm);
+    prismaMock.dailySiteReport = {
+      findUnique: vi.fn().mockResolvedValue({
+        id: "dsr-self",
+        reportNo: "DSR-2026-00009",
+        projectId: "p1",
+        status: "SUBMITTED",
+        createdBy: "CHT A",
+        project: { code: "P1", name: "Dự án" },
+        workLogs: [],
+      }),
+    };
+
+    const selfRes = await approveDailySiteReportAction(fd({ dsrId: "dsr-self" }));
+    expect(selfRes.ok).toBe(false);
+    if (!selfRes.ok) expect(selfRes.error).toContain("tự duyệt");
+
+    getProjectMemberRoleMock.mockResolvedValue("SUPERVISOR");
+    prismaMock.dailySiteReport.findUnique.mockResolvedValue({
+      id: "dsr-other",
+      reportNo: "DSR-2026-00010",
+      projectId: "p1",
+      status: "SUBMITTED",
+      createdBy: "CHT B",
+      project: { code: "P1", name: "Dự án" },
+      workLogs: [],
+    });
+    const nonPmRes = await approveDailySiteReportAction(fd({ dsrId: "dsr-other" }));
+    expect(nonPmRes.ok).toBe(false);
+    if (!nonPmRes.ok) expect(nonPmRes.error).toContain("PM phụ trách dự án");
   });
 
   it("xoá DSR chờ duyệt không trừ tiến độ WBS (vì chưa từng cộng)", async () => {

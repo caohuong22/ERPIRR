@@ -207,7 +207,7 @@ export async function deleteFixedAssetAction(formData: FormData) {
 }
 
 function periodsBetween(start: Date, end: Date): number {
-  return (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth());
+  return (end.getUTCFullYear() - start.getUTCFullYear()) * 12 + (end.getUTCMonth() - start.getUTCMonth());
 }
 
 export async function postDepreciationAction(formData: FormData) {
@@ -220,30 +220,37 @@ export async function postDepreciationAction(formData: FormData) {
   const [yearStr, monthStr] = period.split("-");
   const year = Number(yearStr);
   const month = Number(monthStr);
-  const periodEnd = new Date(year, month, 0, 23, 59, 59, 999);
+  const periodEnd = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
 
-  const assets = await prisma.fixedAsset.findMany({
-    where: { status: "ACTIVE", purchaseDate: { lte: periodEnd } },
-    include: { depreciations: { orderBy: { period: "asc" } } },
-  });
+  const assetIds = (
+    await prisma.fixedAsset.findMany({
+      where: { status: "ACTIVE", purchaseDate: { lte: periodEnd } },
+      select: { id: true },
+    })
+  ).map((a) => a.id);
 
   let postedCount = 0;
   let totalAmount = 0;
   const skipped: string[] = [];
 
-  try {
-    await prisma.$transaction(async (tx) => {
-      for (const asset of assets) {
-        const purchaseMonth = new Date(asset.purchaseDate.getFullYear(), asset.purchaseDate.getMonth(), 1);
-        const currentMonth = new Date(year, month - 1, 1);
+  for (const assetId of assetIds) {
+    try {
+      const outcome = await prisma.$transaction(async (tx) => {
+        const asset = await tx.fixedAsset.findUnique({
+          where: { id: assetId },
+          include: { depreciations: { orderBy: { period: "asc" } } },
+        });
+        if (!asset || asset.status !== "ACTIVE") return { posted: false as const, reason: null };
+        const purchaseMonth = new Date(
+          Date.UTC(asset.purchaseDate.getUTCFullYear(), asset.purchaseDate.getUTCMonth(), 1)
+        );
+        const currentMonth = new Date(Date.UTC(year, month - 1, 1));
         const elapsed = periodsBetween(purchaseMonth, currentMonth) + 1;
         if (elapsed < 1 || elapsed > asset.usefulLifeMonths) {
-          skipped.push(`${asset.assetCode} (ngoài kỳ khấu hao)`);
-          continue;
+          return { posted: false as const, reason: `${asset.assetCode} (ngoài kỳ khấu hao)` };
         }
         if (asset.depreciations.some((dep) => dep.period === period)) {
-          skipped.push(`${asset.assetCode} (đã ghi kỳ này)`);
-          continue;
+          return { posted: false as const, reason: `${asset.assetCode} (đã ghi kỳ này)` };
         }
         const depreciable = asset.purchaseCost - asset.salvageValue;
         const monthly = Math.round((depreciable / asset.usefulLifeMonths) * 100) / 100;
@@ -251,8 +258,7 @@ export async function postDepreciationAction(formData: FormData) {
         const remaining = Math.max(0, Math.round((depreciable - already) * 100) / 100);
         const amount = Math.min(monthly, remaining);
         if (amount <= 0.009) {
-          skipped.push(`${asset.assetCode} (đã khấu hao hết)`);
-          continue;
+          return { posted: false as const, reason: `${asset.assetCode} (đã khấu hao hết)` };
         }
 
         let expenseId: string | null = null;
@@ -282,26 +288,32 @@ export async function postDepreciationAction(formData: FormData) {
             createdBy: user.name,
           },
         });
+        return { posted: true as const, amount };
+      });
+      if (outcome.posted) {
         postedCount += 1;
-        totalAmount += amount;
+        totalAmount += outcome.amount;
+      } else if (outcome.reason) {
+        skipped.push(outcome.reason);
       }
+    } catch (error) {
+      if ((error as { code?: string }).code === "P2002") {
+        skipped.push(`${assetId} (đã ghi kỳ này)`);
+        continue;
+      }
+      return { ok: false as const, error: error instanceof Error ? error.message : "Không ghi được khấu hao" };
+    }
+  }
 
-      if (postedCount > 0) {
-        await writeAudit(
-          {
-            actor: user,
-            action: "DEPRECIATION_POSTED",
-            entityType: "ASSET_DEPRECIATION",
-            entityId: period,
-            summary: `${user.name} ghi khấu hao kỳ ${period}: ${postedCount} tài sản, tổng ${Math.round(totalAmount).toLocaleString("vi-VN")} đ`,
-            metadata: { period, postedCount, totalAmount, skipped },
-          },
-          tx
-        );
-      }
+  if (postedCount > 0) {
+    await writeAudit({
+      actor: user,
+      action: "DEPRECIATION_POSTED",
+      entityType: "ASSET_DEPRECIATION",
+      entityId: period,
+      summary: `${user.name} ghi khấu hao kỳ ${period}: ${postedCount} tài sản, tổng ${Math.round(totalAmount).toLocaleString("vi-VN")} đ`,
+      metadata: { period, postedCount, totalAmount, skipped },
     });
-  } catch (error) {
-    return { ok: false as const, error: error instanceof Error ? error.message : "Không ghi được khấu hao" };
   }
 
   revalidateAssets(null);

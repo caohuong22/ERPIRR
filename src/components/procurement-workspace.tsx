@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { type FormEvent, useState, useTransition } from "react";
 import {
   createMaterialRequestAction,
@@ -406,8 +407,26 @@ export function ProcurementWorkspace({
       value: (r) => `${r.projectCode} ${r.poNo ?? ""}`,
       cell: (r) => (
         <span className="text-xs text-slate-700">
-          <span className="font-mono text-[11px] font-bold">{r.projectCode}</span>
-          {r.poNo ? <span className="ml-1 font-mono text-[10px] text-slate-500">· {r.poNo}</span> : null}
+          {r.projectCode !== "—" ? (
+            <Link
+              href={`/projects?q=${encodeURIComponent(r.projectCode)}`}
+              onClick={(e) => e.stopPropagation()}
+              className="font-mono text-[11px] font-bold text-emerald-700 hover:underline"
+            >
+              {r.projectCode}
+            </Link>
+          ) : (
+            <span className="font-mono text-[11px] text-slate-400">—</span>
+          )}
+          {r.poNo ? (
+            <Link
+              href={`/procurement?q=${encodeURIComponent(r.poNo)}`}
+              onClick={(e) => e.stopPropagation()}
+              className="ml-1 font-mono text-[10px] text-sky-700 hover:underline"
+            >
+              · {r.poNo}
+            </Link>
+          ) : null}
         </span>
       ),
       exportValue: (r) => (r.poNo ? `${r.projectCode} / ${r.poNo}` : r.projectCode),
@@ -521,7 +540,23 @@ export function ProcurementWorkspace({
       id: "poNos",
       header: "PO liên kết",
       value: (r) => r.poNos.join(", "),
-      cell: (r) => <span className="font-mono text-[11px] text-emerald-700">{r.poNos.length ? r.poNos.join(", ") : "—"}</span>,
+      cell: (r) =>
+        r.poNos.length ? (
+          <div className="flex flex-wrap gap-1">
+            {r.poNos.map((poNo) => (
+              <Link
+                key={poNo}
+                href={`/procurement?q=${encodeURIComponent(poNo)}`}
+                onClick={(e) => e.stopPropagation()}
+                className="font-mono text-[11px] font-semibold text-emerald-700 hover:underline"
+              >
+                {poNo}
+              </Link>
+            ))}
+          </div>
+        ) : (
+          <span className="font-mono text-[11px] text-slate-400">—</span>
+        ),
     },
   ];
 
@@ -544,13 +579,35 @@ export function ProcurementWorkspace({
       header: "Dự án",
       value: (r) => r.projectCode,
       groupable: true,
-      cell: (r) => <span className="font-mono text-[11px] font-bold text-slate-700">{r.projectCode}</span>,
+      cell: (r) =>
+        r.projectCode !== "—" ? (
+          <Link
+            href={`/projects?q=${encodeURIComponent(r.projectCode)}`}
+            onClick={(e) => e.stopPropagation()}
+            className="font-mono text-[11px] font-bold text-emerald-700 hover:underline"
+          >
+            {r.projectCode}
+          </Link>
+        ) : (
+          <span className="font-mono text-[11px] text-slate-400">—</span>
+        ),
     },
     {
       id: "mr",
       header: "MR liên kết",
       value: (r) => r.materialRequestNo ?? "",
-      cell: (r) => <span className="font-mono text-[11px] text-slate-600">{r.materialRequestNo ?? "—"}</span>,
+      cell: (r) =>
+        r.materialRequestNo ? (
+          <Link
+            href={`/procurement?q=${encodeURIComponent(r.materialRequestNo)}`}
+            onClick={(e) => e.stopPropagation()}
+            className="font-mono text-[11px] font-semibold text-sky-700 hover:underline"
+          >
+            {r.materialRequestNo}
+          </Link>
+        ) : (
+          <span className="font-mono text-[11px] text-slate-400">—</span>
+        ),
     },
     {
       id: "status",
@@ -1171,7 +1228,12 @@ export function ProcurementWorkspace({
                   {r.lines.map((l, idx) => (
                     <tr key={`${l.sku}-${idx}`} className="border-b border-slate-100 last:border-b-0">
                       <td className="px-3 py-2">
-                        <span className="font-mono text-[10px] font-bold text-emerald-700">{l.sku}</span>
+                        <Link
+                          href={`/warehouse?tab=catalog&q=${encodeURIComponent(l.sku)}`}
+                          className="font-mono text-[10px] font-bold text-emerald-700 hover:underline"
+                        >
+                          {l.sku}
+                        </Link>
                         <p className="text-slate-700">{l.name}</p>
                       </td>
                       <td className="px-3 py-2 text-right tabular-nums">{formatNumber(l.qty)} {l.uom}</td>

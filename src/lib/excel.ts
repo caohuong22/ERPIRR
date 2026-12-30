@@ -6,19 +6,25 @@ export interface WorkbookSheetInput {
   widths?: number[];
 }
 
+export function sanitizeSpreadsheetCell(value: string | number): string | number {
+  if (typeof value !== "string") return value;
+  return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+}
+
 export async function buildWorkbookBuffer(sheets: WorkbookSheetInput[]): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook();
   for (const sheetInput of sheets) {
     const sheetName = (sheetInput.name || "Sheet1").replace(/[\\/*?:[\]]/g, " ").slice(0, 31) || "Sheet1";
     const ws = workbook.addWorksheet(sheetName);
-    ws.addRows(sheetInput.rows);
-    const colCount = sheetInput.rows.reduce((max, row) => Math.max(max, row.length), 0);
+    const safeRows = sheetInput.rows.map((row) => row.map(sanitizeSpreadsheetCell));
+    ws.addRows(safeRows);
+    const colCount = safeRows.reduce((max, row) => Math.max(max, row.length), 0);
     for (let i = 0; i < colCount; i++) {
       const autoWidth =
-        sheetInput.rows.reduce((max, row) => Math.max(max, String(row[i] ?? "").length), 0) + 3;
+        safeRows.reduce((max, row) => Math.max(max, String(row[i] ?? "").length), 0) + 3;
       ws.getColumn(i + 1).width = sheetInput.widths?.[i] ?? Math.min(45, Math.max(12, autoWidth));
     }
-    if (sheetInput.rows.length > 0) {
+    if (safeRows.length > 0) {
       ws.getRow(1).font = { bold: true };
     }
   }

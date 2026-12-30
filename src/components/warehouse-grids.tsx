@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { SmartGrid, type SmartGridColumn } from "@/components/smart-grid";
 import { formatCompactVnd, formatNumber, formatVnd } from "@/lib/format";
 
@@ -248,7 +249,13 @@ export function BoqAllowanceGrid({
       value: (r) => `${r.sku} ${r.name}`,
       cell: (r) => (
         <div className="min-w-[200px]">
-          <p className="font-mono text-[11px] font-bold text-emerald-700">{r.sku}</p>
+          <Link
+            href={`/warehouse?tab=catalog&q=${encodeURIComponent(r.sku)}`}
+            onClick={(e) => e.stopPropagation()}
+            className="font-mono text-[11px] font-bold text-emerald-700 hover:underline"
+          >
+            {r.sku}
+          </Link>
           <p className="text-xs text-slate-700">{r.name}</p>
         </div>
       ),
@@ -514,7 +521,18 @@ export function StockMovementGrid({ rows }: { rows: StockMovementGridRow[] }) {
       header: "Dự án",
       value: (r) => r.projectCode,
       groupable: true,
-      cell: (r) => <span className="font-mono text-xs text-slate-700">{r.projectCode}</span>,
+      cell: (r) =>
+        r.projectCode && r.projectCode !== "—" ? (
+          <Link
+            href={`/projects?q=${encodeURIComponent(r.projectCode)}`}
+            onClick={(e) => e.stopPropagation()}
+            className="font-mono text-xs font-semibold text-emerald-700 hover:underline"
+          >
+            {r.projectCode}
+          </Link>
+        ) : (
+          <span className="font-mono text-xs text-slate-400">—</span>
+        ),
     },
     {
       id: "warehouseRoute",

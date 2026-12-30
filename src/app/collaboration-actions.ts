@@ -244,6 +244,12 @@ export async function saveProjectViewAction(formData: FormData) {
   if (duplicate) {
     return { ok: false as const, error: "Bạn đã có bộ lọc cùng tên — chọn tên khác" };
   }
+  const totalViews = await prisma.savedView.count({
+    where: { userId: user.id, module: "PROJECTS" },
+  });
+  if (totalViews >= 20) {
+    return { ok: false as const, error: "Mỗi mục chỉ lưu tối đa 20 bộ lọc — hãy xóa bớt bộ lọc cũ." };
+  }
 
   const view = await prisma.savedView.create({
     data: {

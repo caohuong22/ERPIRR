@@ -21,7 +21,7 @@ vi.mock("@/lib/db", () => ({ prisma: prismaMock }));
 import { toggleWorkerActiveAction, updateWorkerAction } from "../workforce-actions";
 
 const director = { id: "u-dir", name: "Giám đốc", email: "dir@erpirr.vn", role: "DIRECTOR" };
-const pm = { id: "u-pm", name: "Chỉ huy trưởng", email: "pm@erpirr.vn", role: "PM_SITE" };
+const accounting = { id: "u-acc", name: "Kế toán", email: "acc@erpirr.vn", role: "ACCOUNTING" };
 
 const existingWorker = {
   id: "w-1",
@@ -66,12 +66,12 @@ beforeEach(() => {
 });
 
 describe("updateWorkerAction", () => {
-  it("chặn vai trò không phải Giám đốc/Chỉ huy trưởng", async () => {
+  it("chặn vai trò không phải Giám đốc/Kế toán", async () => {
     requireRoleMock.mockResolvedValue(null);
 
     const result = await updateWorkerAction(workerForm());
 
-    expect(requireRoleMock).toHaveBeenCalledWith(["DIRECTOR", "DESIGN", "PM_SITE"]);
+    expect(requireRoleMock).toHaveBeenCalledWith(["DIRECTOR", "ACCOUNTING"]);
     expect(result).toEqual({
       ok: false,
       error: "Bạn không có quyền thực hiện thao tác này với vai trò hiện tại.",
@@ -148,8 +148,8 @@ describe("updateWorkerAction", () => {
     });
   });
 
-  it("PM_SITE (Chỉ huy trưởng) cũng được sửa thông tin nhân công", async () => {
-    requireRoleMock.mockResolvedValue(pm);
+  it("ACCOUNTING (Kế toán) được sửa thông tin lương/BHXH nhân công", async () => {
+    requireRoleMock.mockResolvedValue(accounting);
 
     const result = await updateWorkerAction(workerForm());
 

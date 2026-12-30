@@ -8,6 +8,24 @@ import { prisma } from "@/lib/db";
 import { nextDocNo } from "@/lib/doc-number";
 import { notifyRoles } from "@/lib/notifications";
 import { computePayroll } from "@/lib/payroll-calc";
+import { getAccessibleProjectIds } from "@/lib/project-access";
+
+function periodsInRange(fromDate: Date, toDate: Date): string[] {
+  const periods: string[] = [];
+  let y = fromDate.getUTCFullYear();
+  let m = fromDate.getUTCMonth();
+  const endY = toDate.getUTCFullYear();
+  const endM = toDate.getUTCMonth();
+  while (y < endY || (y === endY && m <= endM)) {
+    periods.push(`${y}-${String(m + 1).padStart(2, "0")}`);
+    m += 1;
+    if (m >= 12) {
+      m = 0;
+      y += 1;
+    }
+  }
+  return periods;
+}
 
 function revalidatePayroll() {
   revalidatePath("/site-work");
@@ -105,6 +123,31 @@ export async function createLeaveRequestAction(formData: FormData) {
   }
   const worker = await prisma.worker.findUnique({ where: { id: d.workerId } });
   if (!worker) return { ok: false as const, error: "Không tìm thấy nhân công" };
+
+  // Vai trò hiện trường chỉ tạo đơn nghỉ cho nhân công thuộc dự án được phân công
+  const accessibleProjects = await getAccessibleProjectIds(user);
+  if (Array.isArray(accessibleProjects)) {
+    const assigned =
+      accessibleProjects.length > 0
+        ? await prisma.laborTimesheet.findFirst({
+            where: { workerId: d.workerId, projectId: { in: accessibleProjects } },
+            select: { id: true },
+          })
+        : null;
+    if (!assigned) {
+      return { ok: false as const, error: "Nhân công này chưa phát sinh công ở dự án bạn phụ trách." };
+    }
+  }
+
+  const coveredPeriods = periodsInRange(fromDate, toDate);
+  const locked = await prisma.payrollLock.findFirst({
+    where: { period: { in: coveredPeriods } },
+    select: { period: true },
+  });
+  if (locked) {
+    return { ok: false as const, error: `Kỳ lương ${locked.period} đã khóa — không thể tạo đơn nghỉ phép trong kỳ này.` };
+  }
+
   const days = Math.round((toDate.getTime() - fromDate.getTime()) / 86400000) + 1;
   if (days > 90) return { ok: false as const, error: "Đơn nghỉ phép không được vượt quá 90 ngày" };
   const leave = await prisma.$transaction(async (tx) => {
@@ -126,7 +169,7 @@ export async function createLeaveRequestAction(formData: FormData) {
   await notifyRoles(["DIRECTOR", "ACCOUNTING"], {
     title: `Đơn nghỉ phép ${leave.leaveNo}`,
     message: `${worker.fullName} xin nghỉ ${days} ngày (${d.fromDate} → ${d.toDate}) — chờ duyệt.`,
-    link: "/payroll",
+    link: `/payroll?month=${d.fromDate.slice(0, 7)}`,
     level: "WARNING",
   });
   revalidatePayroll();
@@ -171,6 +214,13 @@ export async function finalizePayrollAction(formData: FormData) {
     return { ok: false as const, error: parsed.error.issues[0]?.message ?? "Kỳ lương không hợp lệ" };
   }
   const period = parsed.data.period;
+  const locked = await prisma.payrollLock.findUnique({ where: { period } });
+  if (locked) {
+    return {
+      ok: false as const,
+      error: `Kỳ lương ${period} đã khóa bởi ${locked.lockedBy} — mở khóa trước khi chốt lại bảng lương.`,
+    };
+  }
   const [yearStr, monthStr] = period.split("-");
   const year = Number(yearStr);
   const month = Number(monthStr);

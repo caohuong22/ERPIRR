@@ -12,6 +12,14 @@ export default async function MobileExpensePage({
 }) {
   const session = await getSession();
   if (!session) redirect("/login?next=/m/chi-phi");
+  if (!["PM_SITE", "DESIGN", "SALES"].includes(session.user.role)) {
+    return (
+      <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+        <p className="font-semibold">Không có quyền khai báo chi phí hiện trường</p>
+        <p className="mt-1 text-xs">Chức năng này dành cho Chỉ huy trưởng, Kỹ sư thiết kế và Kinh doanh được cấp ví tạm ứng.</p>
+      </div>
+    );
+  }
   const [params, data] = await Promise.all([searchParams, getMobileExpenseFormData(session.user)]);
 
   return (

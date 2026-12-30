@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { collectMilestonePaymentAction } from "@/app/project-actions";
 import {
   approveBoqVersionAction,
@@ -37,10 +39,12 @@ import {
   CreateContractForm,
   SubcontractAndTaskForms,
 } from "@/components/project-tab-forms";
+import { ProjectLinkedPanel } from "@/components/project-linked-panel";
 import { StatusBadge } from "@/components/status-badge";
 import type { ExplodedMaterialRequirement } from "@/lib/domain/irrigation-math";
 import type { ProjectFinancialSummary } from "@/lib/domain/project-finance";
 import { formatDateVi, formatNumber, formatVnd } from "@/lib/format";
+import type { UserOption } from "@/lib/queries/erp-queries";
 
 const BUDGET_CATEGORY_LABELS: Record<string, string> = {
   MATERIAL: "Vật tư & Thiết bị (Đã trừ thu hồi)",
@@ -53,6 +57,9 @@ const BUDGET_CATEGORY_LABELS: Record<string, string> = {
 
 interface ProjectTabsProps {
   projectId: string;
+  projectCode: string;
+  viewer: { id: string; role: string };
+  users: UserOption[];
   surveys: Array<{
     id: string;
     surveyNo: string;
@@ -307,35 +314,84 @@ function surveyFields(s: {
   ];
 }
 
+type ProjectTabId = "zones" | "boq" | "execution" | "finance" | "linked";
+const VALID_PROJECT_TABS = new Set<string>(["zones", "boq", "execution", "finance", "linked"]);
+
+function ProjectTabUrlSync({ onTab }: { onTab: (tab: ProjectTabId) => void }) {
+  const searchParams = useSearchParams();
+  const raw = searchParams.get("tab");
+  useEffect(() => {
+    if (raw && VALID_PROJECT_TABS.has(raw)) {
+      onTab(raw as ProjectTabId);
+    }
+  }, [raw, onTab]);
+  return null;
+}
+
 export function ProjectTabs(props: ProjectTabsProps) {
-  const [tab, setTab] = useState<"zones" | "boq" | "execution" | "finance">("execution");
+  const [tab, setTab] = useState<ProjectTabId>("execution");
   const boqLocked = props.boq?.status === "APPROVED" || props.boq?.status === "SUBMITTED";
   const canEditBoqLines = props.canEditPlan && !boqLocked;
 
-  const tabs = [
+  const activateTab = useCallback((next: ProjectTabId) => {
+    setTab(next);
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const sp = new URLSearchParams(window.location.search);
+      const raw = sp.get("tab");
+      if (raw && VALID_PROJECT_TABS.has(raw)) setTab(raw as ProjectTabId);
+      else setTab("execution");
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  function selectTab(next: ProjectTabId) {
+    setTab(next);
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", next);
+    window.history.pushState({}, "", url.toString());
+  }
+
+  const tabs: Array<{ id: ProjectTabId; label: string }> = [
     { id: "zones", label: `1. Khảo sát & Zone (${props.zones.length})` },
     { id: "boq", label: "2. Bảng BOQ & Rã Kit" },
     { id: "execution", label: "3. Hợp đồng, VO & Tiến độ" },
     { id: "finance", label: "4. Ngân sách, P&L & Dòng tiền" },
-  ] as const;
+    { id: "linked", label: "5. DSR, Ví & Trao đổi" },
+  ];
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id)}
-            className={`rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
-              tab === t.id
-                ? "bg-emerald-600 text-white shadow-xs"
-                : "bg-white text-slate-600 hover:bg-slate-100"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
+      <Suspense fallback={null}>
+        <ProjectTabUrlSync onTab={activateTab} />
+      </Suspense>
+      <div
+        role="tablist"
+        aria-label="Hồ sơ dự án"
+        className="flex gap-1.5 overflow-x-auto border-b border-slate-200 pb-3 [scrollbar-width:thin]"
+      >
+        {tabs.map((t) => {
+          const isActive = tab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => selectTab(t.id)}
+              className={`shrink-0 whitespace-nowrap rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
+                isActive
+                  ? "bg-emerald-600 text-white shadow-xs"
+                  : "border border-slate-200/80 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+              }`}
+            >
+              {t.label}
+            </button>
+          );
+        })}
       </div>
 
       {/* TAB 1: ZONES & SURVEY */}
@@ -1271,6 +1327,16 @@ export function ProjectTabs(props: ProjectTabsProps) {
           </div>
         </div>
       )}
+
+      {/* TAB 5: LINKED DSR, WALLET, COMMENTS, MEMBERS & AUDIT */}
+      {tab === "linked" && (
+        <ProjectLinkedPanel
+          projectId={props.projectId}
+          projectCode={props.projectCode}
+          viewer={props.viewer}
+          users={props.users}
+        />
+      )}
     </div>
   );
 }
@@ -1299,7 +1365,12 @@ function SectionBlock({
         <tr key={line.id} className="hover:bg-slate-50">
           <td className="px-4 py-2.5">
             <div className="flex items-center gap-2">
-              <span className="font-mono text-xs text-slate-500">{line.item.sku}</span>
+              <Link
+                href={`/warehouse?tab=catalog&q=${encodeURIComponent(line.item.sku)}`}
+                className="font-mono text-xs text-emerald-700 hover:underline"
+              >
+                {line.item.sku}
+              </Link>
               {line.item.itemType === "KIT" && (
                 <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
                   KIT BOM

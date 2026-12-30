@@ -12,6 +12,14 @@ export default async function MobileFieldLogPage({
 }) {
   const session = await getSession();
   if (!session) redirect("/login?next=/m/ghi-nhat");
+  if (!["DIRECTOR", "PM_SITE"].includes(session.user.role)) {
+    return (
+      <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+        <p className="font-semibold">Không có quyền lập nhật ký thi công (DSR)</p>
+        <p className="mt-1 text-xs">Chức năng này chỉ dành cho Giám đốc và Chỉ huy trưởng (PM_SITE).</p>
+      </div>
+    );
+  }
   const [params, data] = await Promise.all([searchParams, getMobileFieldData(session.user)]);
 
   return (

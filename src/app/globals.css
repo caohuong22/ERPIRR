@@ -10,8 +10,23 @@
   }
 }
 
+@page {
+  size: A4;
+  margin: 12mm;
+}
+
 @media print {
+  body {
+    background: #ffffff !important;
+  }
+
   .no-print {
     display: none !important;
+  }
+
+  .print-clean {
+    border: none !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
   }
 }

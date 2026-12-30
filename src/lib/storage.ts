@@ -36,6 +36,36 @@ export function buildUploadKey(
   };
 }
 
+function matchesFileMagic(buf: Buffer, ext: string): boolean {
+  if (ext === ".jpg" || ext === ".jpeg") {
+    return buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+  if (ext === ".png") {
+    return (
+      buf.length >= 8 &&
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47 &&
+      buf[4] === 0x0d &&
+      buf[5] === 0x0a &&
+      buf[6] === 0x1a &&
+      buf[7] === 0x0a
+    );
+  }
+  if (ext === ".webp") {
+    return (
+      buf.length >= 12 &&
+      buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+      buf.subarray(8, 12).toString("ascii") === "WEBP"
+    );
+  }
+  if (ext === ".pdf") {
+    return buf.length >= 5 && buf.subarray(0, 5).toString("ascii") === "%PDF-";
+  }
+  return false;
+}
+
 export async function saveUpload(
   file: File,
   folder: string
@@ -48,12 +78,20 @@ export async function saveUpload(
   if (!ALLOWED_EXT.has(ext)) {
     return { error: "Chỉ chấp nhận ảnh JPG/PNG/WEBP hoặc PDF" };
   }
+  if (file.type && !ALLOWED_UPLOAD_MIME[file.type.toLowerCase()]) {
+    return { error: "Định dạng MIME không được hỗ trợ (chỉ JPG/PNG/WEBP/PDF)" };
+  }
+
+  const buffer = Buffer.from(await file.arrayBuffer());
+  if (!matchesFileMagic(buffer, ext)) {
+    return { error: "Nội dung file không khớp định dạng ảnh/PDF hợp lệ" };
+  }
 
   const safeFolder = folder.replace(/[^a-z0-9_-]/gi, "") || "misc";
   const filename = `${randomUUID()}${ext}`;
   const dir = path.join(/*turbopackIgnore: true*/ uploadRoot(), safeFolder);
   await mkdir(dir, { recursive: true });
-  await writeFile(path.join(/*turbopackIgnore: true*/ dir, filename), Buffer.from(await file.arrayBuffer()));
+  await writeFile(path.join(/*turbopackIgnore: true*/ dir, filename), buffer);
   return { path: `${safeFolder}/${filename}` };
 }
 

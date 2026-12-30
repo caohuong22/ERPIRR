@@ -136,6 +136,9 @@ export async function deleteRfqLineAction(formData: FormData) {
   if (!id) return { ok: false as const, error: "Thiếu dòng RFQ" };
   const line = await prisma.rfqLine.findUnique({ where: { id }, include: { rfq: true } });
   if (!line) return { ok: false as const, error: "Không tìm thấy dòng RFQ" };
+  if (!(await canAccessProject(user, line.rfq.projectId))) {
+    return { ok: false as const, error: "Bạn chưa được phân công vào dự án này." };
+  }
   if (line.rfq.status !== "OPEN") return { ok: false as const, error: "RFQ không còn mở để xoá dòng" };
   await prisma.rfqLine.delete({ where: { id } });
   revalidateRfq();
@@ -174,25 +177,35 @@ export async function addRfqQuoteAction(formData: FormData) {
   }
   const supplier = await prisma.supplier.findUnique({ where: { id: d.supplierId } });
   if (!supplier) return { ok: false as const, error: "Không tìm thấy nhà cung cấp" };
-  const existing = await prisma.rfqQuote.findFirst({
-    where: { rfqId: rfq.id, supplierId: d.supplierId },
-  });
-  if (existing) {
-    await prisma.rfqQuote.update({
-      where: { id: existing.id },
-      data: { totalAmount: d.totalAmount, leadTimeDays: d.leadTimeDays, notes: d.notes || null },
+  try {
+    await prisma.$transaction(async (tx) => {
+      const freshRfq = await tx.rfq.findUnique({ where: { id: rfq.id }, select: { status: true } });
+      if (!freshRfq || (freshRfq.status !== "OPEN" && freshRfq.status !== "CLOSED")) {
+        throw new Error("RFQ đã chốt/duyệt — không thể thêm báo giá");
+      }
+      const existing = await tx.rfqQuote.findFirst({
+        where: { rfqId: rfq.id, supplierId: d.supplierId },
+      });
+      if (existing) {
+        await tx.rfqQuote.update({
+          where: { id: existing.id },
+          data: { totalAmount: d.totalAmount, leadTimeDays: d.leadTimeDays, notes: d.notes || null },
+        });
+      } else {
+        await tx.rfqQuote.create({
+          data: {
+            rfqId: rfq.id,
+            supplierId: d.supplierId,
+            totalAmount: d.totalAmount,
+            leadTimeDays: d.leadTimeDays,
+            notes: d.notes || null,
+            createdBy: user.name,
+          },
+        });
+      }
     });
-  } else {
-    await prisma.rfqQuote.create({
-      data: {
-        rfqId: rfq.id,
-        supplierId: d.supplierId,
-        totalAmount: d.totalAmount,
-        leadTimeDays: d.leadTimeDays,
-        notes: d.notes || null,
-        createdBy: user.name,
-      },
-    });
+  } catch (error) {
+    return { ok: false as const, error: error instanceof Error ? error.message : "Không lưu được báo giá NCC" };
   }
   revalidateRfq();
   return { ok: true as const };
@@ -226,30 +239,43 @@ export async function awardRfqAction(formData: FormData) {
   if (quote.rfq.status === "AWARDED") {
     return { ok: false as const, error: "RFQ đã được chọn nhà cung cấp trước đó" };
   }
+  if (quote.rfq.status === "CANCELLED") {
+    return { ok: false as const, error: "RFQ đã bị huỷ — không thể chọn nhà cung cấp" };
+  }
   if (!(await canAccessProject(user, quote.rfq.projectId))) {
     return { ok: false as const, error: "Bạn chưa được phân công vào dự án này." };
   }
-  await prisma.$transaction(async (tx) => {
-    await tx.rfqQuote.updateMany({ where: { rfqId: quote.rfqId }, data: { isSelected: false } });
-    await tx.rfqQuote.update({ where: { id: quote.id }, data: { isSelected: true } });
-    await tx.rfq.update({ where: { id: quote.rfqId }, data: { status: "AWARDED" } });
-    await writeAudit(
-      {
-        actor: user,
-        action: "RFQ_AWARDED",
-        entityType: "RFQ",
-        entityId: quote.rfqId,
-        projectId: quote.rfq.projectId,
-        summary: `${user.name} chọn NCC ${quote.supplier.name} cho RFQ ${quote.rfq.rfqNo} — ${Math.round(quote.totalAmount).toLocaleString("vi-VN")} đ, giao ${quote.leadTimeDays} ngày`,
-        metadata: { rfqNo: quote.rfq.rfqNo, supplierId: quote.supplierId, totalAmount: quote.totalAmount },
-      },
-      tx
-    );
-  });
+  try {
+    await prisma.$transaction(async (tx) => {
+      const claimed = await tx.rfq.updateMany({
+        where: { id: quote.rfqId, status: { in: ["OPEN", "CLOSED"] } },
+        data: { status: "AWARDED" },
+      });
+      if (claimed.count !== 1) {
+        throw new Error("RFQ đã được chọn nhà cung cấp hoặc bị huỷ bởi thao tác khác");
+      }
+      await tx.rfqQuote.updateMany({ where: { rfqId: quote.rfqId }, data: { isSelected: false } });
+      await tx.rfqQuote.update({ where: { id: quote.id }, data: { isSelected: true } });
+      await writeAudit(
+        {
+          actor: user,
+          action: "RFQ_AWARDED",
+          entityType: "RFQ",
+          entityId: quote.rfqId,
+          projectId: quote.rfq.projectId,
+          summary: `${user.name} chọn NCC ${quote.supplier.name} cho RFQ ${quote.rfq.rfqNo} — ${Math.round(quote.totalAmount).toLocaleString("vi-VN")} đ, giao ${quote.leadTimeDays} ngày`,
+          metadata: { rfqNo: quote.rfq.rfqNo, supplierId: quote.supplierId, totalAmount: quote.totalAmount },
+        },
+        tx
+      );
+    });
+  } catch (error) {
+    return { ok: false as const, error: error instanceof Error ? error.message : "Không chọn được nhà cung cấp" };
+  }
   await notifyRoles(["WAREHOUSE", "ACCOUNTING"], {
     title: `RFQ ${quote.rfq.rfqNo} đã chọn NCC`,
     message: `${quote.supplier.name} — ${Math.round(quote.totalAmount).toLocaleString("vi-VN")} đ. Có thể lập PO theo báo giá đã chọn.`,
-    link: "/rfq",
+    link: `/rfq?q=${encodeURIComponent(quote.rfq.rfqNo)}`,
     level: "SUCCESS",
   });
   revalidateRfq();
@@ -265,6 +291,9 @@ export async function setRfqStatusAction(formData: FormData) {
   if (!parsed.success) return { ok: false as const, error: "Trạng thái RFQ không hợp lệ" };
   const rfq = await prisma.rfq.findUnique({ where: { id: parsed.data.id } });
   if (!rfq) return { ok: false as const, error: "Không tìm thấy RFQ" };
+  if (!(await canAccessProject(user, rfq.projectId))) {
+    return { ok: false as const, error: "Bạn chưa được phân công vào dự án này." };
+  }
   if (rfq.status === "AWARDED") return { ok: false as const, error: "RFQ đã chọn NCC — không đổi trạng thái được." };
   await prisma.rfq.update({ where: { id: rfq.id }, data: { status: parsed.data.status } });
   revalidateRfq();

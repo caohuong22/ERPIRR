@@ -51,6 +51,12 @@ export async function updateCatalogItemAction(formData: FormData) {
   if (d.maxStock > 0 && d.minStock > d.maxStock) {
     return { ok: false as const, error: "Tồn tối thiểu không được lớn hơn tồn tối đa" };
   }
+  if ((d.packUomName && (!d.packFactorToBase || d.packFactorToBase <= 1)) || (!d.packUomName && d.packFactorToBase && d.packFactorToBase > 0)) {
+    return {
+      ok: false as const,
+      error: "Đơn vị quy đổi cần có cả tên đơn vị và hệ số quy đổi lớn hơn 1",
+    };
+  }
   const existing = await prisma.item.findUnique({ where: { id: d.id } });
   if (!existing) return { ok: false as const, error: "Không tìm thấy vật tư" };
   if (d.baseUom !== existing.baseUom) {
@@ -349,68 +355,86 @@ export async function adjustStockAction(formData: FormData) {
   if (!warehouse) return { ok: false as const, error: "Không tìm thấy kho" };
   if (!item) return { ok: false as const, error: "Không tìm thấy vật tư" };
 
-  const balance = await prisma.stockBalance.findFirst({
-    where: { warehouseId: d.warehouseId, itemId: d.itemId, projectId: null },
-  });
-  const currentQty = round3(balance?.onHandBaseQty ?? 0);
   const newQty = round3(d.newQty);
-  const delta = round3(newQty - currentQty);
-  if (delta === 0) {
-    return { ok: false as const, error: "Tồn kho thực tế không thay đổi so với hệ thống." };
-  }
-  if (!balance && newQty === 0) {
-    return { ok: false as const, error: "Vật tư chưa có tồn trong kho này." };
-  }
+  let docNo = "";
+  try {
+    docNo = await prisma.$transaction(async (tx) => {
+      const balance = await tx.stockBalance.findFirst({
+        where: { warehouseId: d.warehouseId, itemId: d.itemId, projectId: null },
+      });
+      const currentQty = round3(balance?.onHandBaseQty ?? 0);
+      const reservedQty = round3(balance?.reservedBaseQty ?? 0);
+      const delta = round3(newQty - currentQty);
+      if (delta === 0) {
+        throw new Error("Tồn kho thực tế không thay đổi so với hệ thống.");
+      }
+      if (!balance && newQty === 0) {
+        throw new Error("Vật tư chưa có tồn trong kho này.");
+      }
+      if (newQty + 0.0001 < reservedQty) {
+        throw new Error(
+          `Không thể điều chỉnh tồn thấp hơn lượng đang giữ chỗ (${reservedQty} ${item.baseUom}).`
+        );
+      }
 
-  const absDelta = Math.abs(delta);
-  const docNo = await prisma.$transaction(async (tx) => {
-    const no = await nextDocNo(tx, "KK");
-    await tx.stockMovement.create({
-      data: {
-        docNo: no,
-        movementType: "ADJUST",
-        fromWarehouseId: delta < 0 ? d.warehouseId : null,
-        toWarehouseId: delta > 0 ? d.warehouseId : null,
-        status: "POSTED",
-        createdBy: user.name,
-        notes: d.notes || `Kiểm kê/điều chỉnh tồn: ${currentQty} → ${newQty} ${item.baseUom}`,
-        lines: {
-          create: [
-            {
-              itemId: item.id,
-              inputQty: absDelta,
-              inputUom: item.baseUom,
-              baseQty: absDelta,
-              unitCostAtPosting: item.standardCost,
-              totalCost: absDelta * item.standardCost,
-            },
-          ],
+      const absDelta = Math.abs(delta);
+      if (balance) {
+        const updated = await tx.stockBalance.updateMany({
+          where: { id: balance.id, onHandBaseQty: balance.onHandBaseQty },
+          data: { onHandBaseQty: newQty },
+        });
+        if (updated.count !== 1) {
+          throw new Error("Tồn kho vừa thay đổi bởi giao dịch khác, vui lòng kiểm kê lại.");
+        }
+      } else {
+        await tx.stockBalance.create({
+          data: { warehouseId: d.warehouseId, itemId: d.itemId, onHandBaseQty: newQty },
+        });
+      }
+
+      const no = await nextDocNo(tx, "KK");
+      await tx.stockMovement.create({
+        data: {
+          docNo: no,
+          movementType: "ADJUST",
+          fromWarehouseId: delta < 0 ? d.warehouseId : null,
+          toWarehouseId: delta > 0 ? d.warehouseId : null,
+          status: "POSTED",
+          createdBy: user.name,
+          notes: d.notes || `Kiểm kê/điều chỉnh tồn: ${currentQty} → ${newQty} ${item.baseUom}`,
+          lines: {
+            create: [
+              {
+                itemId: item.id,
+                inputQty: absDelta,
+                inputUom: item.baseUom,
+                baseQty: absDelta,
+                unitCostAtPosting: item.standardCost,
+                totalCost: absDelta * item.standardCost,
+              },
+            ],
+          },
         },
-      },
+      });
+      await writeAudit(
+        {
+          actor: user,
+          action: "STOCK_ADJUSTED",
+          entityType: "STOCK_MOVEMENT",
+          entityId: no,
+          summary: `${user.name} kiểm kê kho ${warehouse.code}: ${item.sku} ${currentQty} → ${newQty} ${item.baseUom} (${delta > 0 ? "+" : ""}${delta})`,
+          metadata: { docNo: no, warehouseId: d.warehouseId, itemId: item.id, currentQty, newQty, delta },
+        },
+        tx
+      );
+      return no;
     });
-    if (balance) {
-      await tx.stockBalance.update({
-        where: { id: balance.id },
-        data: { onHandBaseQty: newQty },
-      });
-    } else {
-      await tx.stockBalance.create({
-        data: { warehouseId: d.warehouseId, itemId: d.itemId, onHandBaseQty: newQty },
-      });
-    }
-    await writeAudit(
-      {
-        actor: user,
-        action: "STOCK_ADJUSTED",
-        entityType: "STOCK_MOVEMENT",
-        entityId: no,
-        summary: `${user.name} kiểm kê kho ${warehouse.code}: ${item.sku} ${currentQty} → ${newQty} ${item.baseUom} (${delta > 0 ? "+" : ""}${delta})`,
-        metadata: { docNo: no, warehouseId: d.warehouseId, itemId: item.id, currentQty, newQty, delta },
-      },
-      tx
-    );
-    return no;
-  });
+  } catch (error) {
+    return {
+      ok: false as const,
+      error: error instanceof Error ? error.message : "Không điều chỉnh được tồn kho",
+    };
+  }
 
   revalidateWarehouse();
   return { ok: true as const, message: `Đã điều chỉnh tồn ${item.sku} (phiếu ${docNo}).` };

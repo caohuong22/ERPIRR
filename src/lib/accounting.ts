@@ -12,7 +12,9 @@ export const ACCOUNT_NAMES: Record<string, string> = {
   "131": "Phải thu khách hàng",
   "1331": "Thuế GTGT được khấu trừ",
   "141": "Tạm ứng nội bộ",
+  "152": "Nguyên liệu, vật liệu",
   "154": "Chi phí SXKD dở dang",
+  "214": "Hao mòn tài sản cố định",
   "331": "Phải trả nhà cung cấp",
   "332": "Phải trả thầu phụ",
   "334": "Phải trả người lao động",
@@ -42,6 +44,8 @@ export interface JournalSourceExpense {
   amount: number;
   expenseDate: Date;
   status: string;
+  /** Nguồn phát sinh để hạch toán đúng TK Có: CLAIM→141, DEPRECIATION→214, WARRANTY→152, DSR/OTHER→331 */
+  sourceKind?: "CLAIM" | "DEPRECIATION" | "WARRANTY" | "DSR" | "OTHER";
 }
 
 export interface JournalSourceInvoice {
@@ -108,12 +112,14 @@ export function buildJournalEntries(input: {
     const cashAccount = p.paymentMethod === "CASH" ? "111" : "112";
     const offsetAccount =
       p.direction === "INBOUND_AR"
-        ? "131"
+        ? p.targetType === "ENGINEER"
+          ? "141"
+          : "131"
         : p.targetType === "WORKER"
           ? "334"
           : p.targetType === "SUBCONTRACTOR"
             ? "332"
-            : p.targetType === "EXPENSE_CLAIM"
+            : p.targetType === "EXPENSE_CLAIM" || p.targetType === "ENGINEER"
               ? "141"
               : "331";
     entries.push({
@@ -137,6 +143,14 @@ export function buildJournalEntries(input: {
 
   for (const e of input.expenses) {
     if (!["APPROVED", "PAID"].includes(e.status)) continue;
+    const creditAccount =
+      e.sourceKind === "DEPRECIATION"
+        ? "214"
+        : e.sourceKind === "WARRANTY"
+          ? "152"
+          : e.sourceKind === "DSR" || e.sourceKind === "OTHER"
+            ? "331"
+            : "141";
     entries.push({
       id: `EXP-${e.id}`,
       date: e.expenseDate,
@@ -144,7 +158,7 @@ export function buildJournalEntries(input: {
       sourceType: "EXPENSE",
       projectCode: e.projectCode ?? null,
       description: `Chi phí ${e.expenseCategory}: ${e.description}`,
-      lines: [line("154", e.amount, 0), line("141", 0, e.amount)],
+      lines: [line("154", e.amount, 0), line(creditAccount, 0, e.amount)],
       totalDebit: Math.round(e.amount),
       totalCredit: Math.round(e.amount),
     });

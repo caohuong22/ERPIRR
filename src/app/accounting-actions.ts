@@ -40,10 +40,13 @@ export async function reconcilePaymentAction(formData: FormData) {
     if (Number.isNaN(dt.getTime())) return { ok: false as const, error: "Ngày đối chiếu không hợp lệ" };
     reconciledAt = dt;
   }
-  await prisma.payment.update({
-    where: { id: payment.id },
+  const updated = await prisma.payment.updateMany({
+    where: { id: payment.id, reconciledAt: null },
     data: { bankRef: d.bankRef || null, reconciledAt, reconciledBy: user.name },
   });
+  if (updated.count !== 1) {
+    return { ok: false as const, error: "Phiếu này đã được đối chiếu ngân hàng trước đó" };
+  }
   await writeAudit({
     actor: user,
     action: "PAYMENT_RECONCILED",
@@ -68,10 +71,11 @@ export async function unreconcilePaymentAction(formData: FormData) {
     return { ok: false as const, error: "Bạn chưa được phân công vào dự án này." };
   }
   if (!payment.reconciledAt) return { ok: false as const, error: "Phiếu chưa được đối chiếu" };
-  await prisma.payment.update({
-    where: { id: payment.id },
+  const updated = await prisma.payment.updateMany({
+    where: { id: payment.id, reconciledAt: { not: null } },
     data: { bankRef: null, reconciledAt: null, reconciledBy: null },
   });
+  if (updated.count !== 1) return { ok: false as const, error: "Phiếu chưa được đối chiếu" };
   await writeAudit({
     actor: user,
     action: "PAYMENT_UNRECONCILED",

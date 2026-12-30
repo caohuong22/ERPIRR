@@ -1,6 +1,7 @@
 "use client";
 
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -82,6 +83,7 @@ export interface SmartGridProps<T> {
   rowActions?: (row: T) => ReactNode;
   renderDrawer?: (row: T) => ReactNode;
   renderDrawerTitle?: (row: T) => ReactNode;
+  renderCustomDrawer?: (row: T, onClose: () => void) => ReactNode;
   exportFileName?: string;
   emptyText?: string;
   footerSummary?: (filteredRows: T[]) => ReactNode;
@@ -89,6 +91,25 @@ export interface SmartGridProps<T> {
   minTableWidth?: number;
   /** Nếu truyền mã module (VD: "WALLET_CLAIMS"), bật lưu/áp dụng bộ lọc theo user */
   viewModule?: string;
+  initialViews?: SavedModuleView[];
+  onSaveView?: (fd: FormData) => Promise<{ ok: boolean; error?: string; view?: SavedModuleView }>;
+  onDeleteView?: (fd: FormData) => Promise<{ ok: boolean; error?: string }>;
+  /** Bật đọc bộ lọc khởi tạo từ URL (?q= / ?focus= / ?project=) */
+  syncUrl?: boolean;
+}
+
+function SmartGridUrlSync({
+  onUrlParams,
+}: {
+  onUrlParams: (params: { q: string | null; project: string | null }) => void;
+}) {
+  const searchParams = useSearchParams();
+  const q = searchParams.get("q") ?? searchParams.get("focus");
+  const project = searchParams.get("project") ?? searchParams.get("projectCode");
+  useEffect(() => {
+    if (q || project) onUrlParams({ q, project });
+  }, [q, project, onUrlParams]);
+  return null;
 }
 
 interface GridViewConfig {
@@ -138,9 +159,9 @@ function parseGridViewConfig(json: string): GridViewConfig | null {
 }
 
 function SortIcon({ direction }: { direction: false | "asc" | "desc" }) {
-  if (direction === "asc") return <ArrowUp className="h-3.5 w-3.5" />;
-  if (direction === "desc") return <ArrowDown className="h-3.5 w-3.5" />;
-  return <ArrowUpDown className="h-3.5 w-3.5 opacity-40" />;
+  if (direction === "asc") return <ArrowUp className="no-print h-3.5 w-3.5" />;
+  if (direction === "desc") return <ArrowDown className="no-print h-3.5 w-3.5" />;
+  return <ArrowUpDown className="no-print h-3.5 w-3.5 opacity-40" />;
 }
 
 function displayValue(value: unknown): string {
@@ -164,15 +185,21 @@ export function SmartGrid<T>({
   rowActions,
   renderDrawer,
   renderDrawerTitle,
+  renderCustomDrawer,
   exportFileName,
   emptyText = "Không có dữ liệu phù hợp bộ lọc.",
   footerSummary,
   groupSummary,
   minTableWidth = 900,
   viewModule,
+  initialViews,
+  onSaveView,
+  onDeleteView,
+  syncUrl = true,
 }: SmartGridProps<T>) {
   const [search, setSearch] = useState("");
   const [filterValues, setFilterValues] = useState<Record<string, string>>({});
+  const [urlHint, setUrlHint] = useState<string | null>(null);
   const [sorting, setSorting] = useState<SortingState>(initialSorting ?? []);
   const [grouping, setGrouping] = useState<GroupingState>([]);
   const [expanded, setExpanded] = useState<ExpandedState>(true);
@@ -183,13 +210,37 @@ export function SmartGrid<T>({
   const [bulkMessage, setBulkMessage] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
-  const [views, setViews] = useState<SavedModuleView[]>([]);
+  const [views, setViews] = useState<SavedModuleView[]>(initialViews ?? []);
   const [viewName, setViewName] = useState("");
   const [viewShared, setViewShared] = useState(false);
   const [activeViewId, setActiveViewId] = useState<string | null>(null);
   const [savingView, setSavingView] = useState(false);
   const [deletingViewId, setDeletingViewId] = useState<string | null>(null);
   const [savedViewError, setSavedViewError] = useState<string | null>(null);
+
+  const hasDrawer = !!renderDrawer || !!renderCustomDrawer;
+
+  const handleUrlParams = useCallback(
+    ({ q, project }: { q: string | null; project: string | null }) => {
+      const hints: string[] = [];
+      if (project) {
+        const projFilter = filters.find((f) => f.id === "project" || f.id === "projectCode");
+        if (projFilter && projFilter.options.some((o) => o.value === project)) {
+          setFilterValues((prev) => ({ ...prev, [projFilter.id]: project }));
+          hints.push(`dự án ${project}`);
+        } else if (!q) {
+          setSearch(project);
+          hints.push(`từ khóa ${project}`);
+        }
+      }
+      if (q) {
+        setSearch(q);
+        hints.push(`tìm "${q}"`);
+      }
+      if (hints.length > 0) setUrlHint(hints.join(" · "));
+    },
+    [filters]
+  );
 
   // Đồng bộ dòng đang mở drawer khi dữ liệu bảng được làm mới sau chỉnh sửa
   useEffect(() => {
@@ -199,7 +250,7 @@ export function SmartGrid<T>({
   }, [rows, selectedRow, getRowId]);
 
   useEffect(() => {
-    if (!viewModule) return;
+    if (!viewModule || initialViews) return;
     let cancelled = false;
     listModuleViewsAction(viewModule)
       .then((res) => {
@@ -209,7 +260,7 @@ export function SmartGrid<T>({
     return () => {
       cancelled = true;
     };
-  }, [viewModule]);
+  }, [viewModule, initialViews]);
 
   const filteredRows = useMemo(() => {
     const q = normalizeText(search);
@@ -308,13 +359,13 @@ export function SmartGrid<T>({
   });
 
   useEffect(() => {
-    if (!selectedRow || !renderDrawer) return;
+    if (!selectedRow || !hasDrawer) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setSelectedRow(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedRow, renderDrawer]);
+  }, [selectedRow, hasDrawer]);
 
   const numericIds = useMemo(
     () => new Set(columns.filter((c) => c.numeric).map((c) => c.id)),
@@ -331,6 +382,7 @@ export function SmartGrid<T>({
     setFilterValues({});
     setBulkMessage(null);
     setActiveViewId(null);
+    setUrlHint(null);
   }
 
   function handleGroupingChange(value: string) {
@@ -381,13 +433,16 @@ export function SmartGrid<T>({
     if (viewShared) fd.set("isShared", "on");
     setSavingView(true);
     try {
-      const res = await saveModuleViewAction(fd);
+      const saveFn = onSaveView ?? saveModuleViewAction;
+      const res = await saveFn(fd);
       if (!res.ok) {
         setSavedViewError(res.error ?? "Không lưu được bộ lọc");
         return;
       }
-      setViews((prev) => [...prev, res.view]);
-      setActiveViewId(res.view.id);
+      if (res.view) {
+        setViews((prev) => [...prev, res.view!]);
+        setActiveViewId(res.view.id);
+      }
       setViewName("");
       setViewShared(false);
     } finally {
@@ -401,7 +456,8 @@ export function SmartGrid<T>({
     const fd = new FormData();
     fd.set("viewId", viewId);
     try {
-      const res = await deleteModuleViewAction(fd);
+      const deleteFn = onDeleteView ?? deleteModuleViewAction;
+      const res = await deleteFn(fd);
       if (!res.ok) {
         setSavedViewError(res.error ?? "Không xóa được bộ lọc");
         return;
@@ -519,8 +575,13 @@ export function SmartGrid<T>({
   }
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-white shadow-xs">
-      <div className="flex flex-col gap-2.5 border-b border-slate-200 p-3.5">
+    <div className="print-clean rounded-xl border border-slate-200 bg-white shadow-xs">
+      {syncUrl && (
+        <Suspense fallback={null}>
+          <SmartGridUrlSync onUrlParams={handleUrlParams} />
+        </Suspense>
+      )}
+      <div className="no-print flex flex-col gap-2.5 border-b border-slate-200 p-3.5">
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative min-w-[210px] flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -571,6 +632,11 @@ export function SmartGrid<T>({
                 <RotateCcw className="h-3 w-3" />
                 Xóa bộ lọc ({activeFilterCount})
               </button>
+            )}
+            {urlHint && activeFilterCount > 0 && (
+              <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                Đang lọc theo liên kết: {urlHint}
+              </span>
             )}
             {activeViewId && (
               <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
@@ -793,9 +859,9 @@ export function SmartGrid<T>({
                       scope="col"
                       className={`whitespace-nowrap px-3 py-2.5 text-[11px] font-bold uppercase tracking-wide text-slate-500 ${
                         isNumeric ? "text-right" : "text-left"
-                      } ${isSelect ? "w-8" : ""} ${
+                      } ${isSelect ? "no-print w-8" : ""} ${
                         isActions
-                          ? "sticky right-0 z-10 bg-slate-50 shadow-[-6px_0_8px_-6px_rgba(15,23,42,0.12)]"
+                          ? "no-print sticky right-0 z-10 bg-slate-50 shadow-[-6px_0_8px_-6px_rgba(15,23,42,0.12)]"
                           : ""
                       }`}
                     >
@@ -838,7 +904,7 @@ export function SmartGrid<T>({
             ) : (
               table.getRowModel().rows.map((row) => {
                 if (row.getIsGrouped()) return renderGroupRow(row);
-                const clickable = !!renderDrawer;
+                const clickable = hasDrawer;
                 return (
                   <tr
                     key={row.id}
@@ -868,10 +934,10 @@ export function SmartGrid<T>({
                         <td
                           key={cell.id}
                           className={`px-3 py-2.5 align-middle ${isNumeric ? "text-right" : ""} ${
-                            cell.column.id === "__select" ? "w-8" : ""
+                            cell.column.id === "__select" ? "no-print w-8" : ""
                           } ${
                             isActions
-                              ? "sticky right-0 z-[1] bg-white shadow-[-6px_0_8px_-6px_rgba(15,23,42,0.12)]"
+                              ? "no-print sticky right-0 z-[1] bg-white shadow-[-6px_0_8px_-6px_rgba(15,23,42,0.12)]"
                               : ""
                           }`}
                         >
@@ -899,7 +965,9 @@ export function SmartGrid<T>({
         </div>
       )}
 
-      {selectedRow && renderDrawer && (
+      {selectedRow && renderCustomDrawer && renderCustomDrawer(selectedRow, () => setSelectedRow(null))}
+
+      {selectedRow && !renderCustomDrawer && renderDrawer && (
         <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true">
           <button
             type="button"

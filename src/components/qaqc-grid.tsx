@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { deleteQaqcFormAction, updateQaqcFormAction } from "@/app/qaqc-actions";
 import { EditModalButton, type ModalField } from "@/components/edit-modal";
 import { SmartGrid, type SmartGridColumn } from "@/components/smart-grid";
@@ -8,7 +9,7 @@ import { StatusBadge } from "@/components/status-badge";
 export const QAQC_TYPE_LABELS: Record<string, string> = {
   SUBMITTAL: "Submittal vật tư",
   MIR: "MIR — Kiểm tra vật tư",
-  WIR: "WIR — Nghiệm thu lắp đặt",
+  WIR: "WIR — Nghiệm thu công việc bị che khuất",
   PRESSURE_TEST: "Thử áp đường ống",
   COMMISSIONING: "Chạy thử / Commissioning",
   HANDOVER: "Biên bản bàn giao",
@@ -16,11 +17,19 @@ export const QAQC_TYPE_LABELS: Record<string, string> = {
 
 export const QAQC_PAYLOAD_LABELS: Record<string, string> = {
   testPressureBar: "Áp suất thử (bar)",
-  durationMinutes: "Thời gian thử (phút)",
+  durationMinutes: "Thời gian giữ áp (phút)",
   result: "Kết quả",
   measuredFlowM3h: "Lưu lượng đo (m³/h)",
-  controllerProgram: "Chương trình bộ điều khiển",
+  controllerProgram: "Lịch tưới cài đặt trên tủ",
   coverageCheck: "Kiểm tra độ phủ",
+  specItem: "Vật tư / Thiết bị trình duyệt",
+  specBrand: "Hãng / Model / Catalogue",
+  lotRef: "Số lô / CO-CQ / Phiếu giao",
+  inspectedQty: "Số lượng / Quy cách kiểm tra",
+  hiddenWork: "Hạng mục bị che khuất",
+  elevationSpec: "Độ sâu / Quy cách lắp đặt",
+  asBuiltDocs: "Hồ sơ / Bản vẽ hoàn công",
+  omGuide: "Hướng dẫn vận hành & bảo trì",
 };
 
 export interface QaqcGridRow {
@@ -44,6 +53,14 @@ export interface QaqcGridRow {
   measuredFlowM3h: number | null;
   controllerProgram: string | null;
   coverageCheck: string | null;
+  specItem: string | null;
+  specBrand: string | null;
+  lotRef: string | null;
+  inspectedQty: string | null;
+  hiddenWork: string | null;
+  elevationSpec: string | null;
+  asBuiltDocs: string | null;
+  omGuide: string | null;
   zones: Array<{ id: string; zoneCode: string; zoneName: string }>;
 }
 
@@ -74,28 +91,52 @@ function editFields(r: QaqcGridRow): ModalField[] {
       fullWidth: true,
     },
   ];
+  const resultField: ModalField = {
+    name: "result",
+    label: "Kết quả đánh giá",
+    type: "select",
+    options: [
+      { value: "", label: "— Chưa kết luận —" },
+      { value: "ĐẠT", label: "ĐẠT" },
+      { value: "KHÔNG ĐẠT", label: "KHÔNG ĐẠT (yêu cầu làm lại)" },
+    ],
+    defaultValue: r.testResult ?? "",
+  };
   if (r.formType === "PRESSURE_TEST") {
     fields.push(
-      { name: "testPressureBar", label: "Áp suất thử (bar)", type: "number", min: 0, defaultValue: r.testPressureBar ?? 7 },
-      { name: "durationMinutes", label: "Thời gian giữ áp (phút)", type: "number", min: 0, defaultValue: r.durationMinutes ?? 60 },
-      {
-        name: "result",
-        label: "Kết quả thử áp *",
-        type: "select",
-        options: [
-          { value: "ĐẠT", label: "ĐẠT" },
-          { value: "KHÔNG ĐẠT", label: "KHÔNG ĐẠT" },
-        ],
-        defaultValue: r.testResult ?? "ĐẠT",
-        required: true,
-      }
+      { name: "testPressureBar", label: "Áp suất thử (bar)", type: "number", min: 0, defaultValue: r.testPressureBar ?? "" },
+      { name: "durationMinutes", label: "Thời gian giữ áp (phút)", type: "number", min: 0, defaultValue: r.durationMinutes ?? "" },
+      resultField
     );
-  }
-  if (r.formType === "COMMISSIONING") {
+  } else if (r.formType === "COMMISSIONING") {
     fields.push(
-      { name: "measuredFlowM3h", label: "Lưu lượng đo (m³/h)", type: "number", min: 0, defaultValue: r.measuredFlowM3h ?? 4.5 },
-      { name: "controllerProgram", label: "Chương trình bộ điều khiển", defaultValue: r.controllerProgram ?? "" },
-      { name: "coverageCheck", label: "Kết quả kiểm tra độ phủ", defaultValue: r.coverageCheck ?? "Đạt độ phủ > 95%" }
+      { name: "measuredFlowM3h", label: "Lưu lượng đo (m³/h)", type: "number", min: 0, defaultValue: r.measuredFlowM3h ?? "" },
+      { name: "controllerProgram", label: "Lịch tưới cài đặt trên tủ", defaultValue: r.controllerProgram ?? "" },
+      { name: "coverageCheck", label: "Kết quả kiểm tra độ phủ", defaultValue: r.coverageCheck ?? "" }
+    );
+  } else if (r.formType === "SUBMITTAL") {
+    fields.push(
+      { name: "specItem", label: "Vật tư / Thiết bị trình duyệt", defaultValue: r.specItem ?? "" },
+      { name: "specBrand", label: "Hãng / Model / Catalogue", defaultValue: r.specBrand ?? "" },
+      resultField
+    );
+  } else if (r.formType === "MIR") {
+    fields.push(
+      { name: "lotRef", label: "Số lô / CO-CQ / Phiếu giao", defaultValue: r.lotRef ?? "" },
+      { name: "inspectedQty", label: "Số lượng / Quy cách kiểm tra", defaultValue: r.inspectedQty ?? "" },
+      resultField
+    );
+  } else if (r.formType === "WIR") {
+    fields.push(
+      { name: "hiddenWork", label: "Hạng mục bị che khuất", defaultValue: r.hiddenWork ?? "" },
+      { name: "elevationSpec", label: "Độ sâu / Quy cách lắp đặt", defaultValue: r.elevationSpec ?? "" },
+      resultField
+    );
+  } else if (r.formType === "HANDOVER") {
+    fields.push(
+      { name: "asBuiltDocs", label: "Hồ sơ / Bản vẽ hoàn công", defaultValue: r.asBuiltDocs ?? "" },
+      { name: "omGuide", label: "Hướng dẫn vận hành & bảo trì", defaultValue: r.omGuide ?? "" },
+      resultField
     );
   }
   fields.push({
@@ -126,9 +167,14 @@ export function QaqcFormsGrid({ rows, canEdit = false }: { rows: QaqcGridRow[]; 
       header: "Số biên bản",
       value: (r) => r.formNo,
       cell: (r) => (
-        <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-[11px] font-bold text-white">
+        <Link
+          href={`/print/qaqc/${r.id}`}
+          target="_blank"
+          onClick={(e) => e.stopPropagation()}
+          className="inline-flex rounded bg-slate-900 px-2 py-0.5 font-mono text-[11px] font-bold text-white hover:bg-emerald-700"
+        >
           {r.formNo}
-        </span>
+        </Link>
       ),
     },
     {
@@ -161,7 +207,13 @@ export function QaqcFormsGrid({ rows, canEdit = false }: { rows: QaqcGridRow[]; 
       groupable: true,
       cell: (r) => (
         <div className="max-w-[170px]">
-          <p className="font-mono text-[11px] font-bold text-slate-700">{r.projectCode}</p>
+          <Link
+            href={`/projects?q=${encodeURIComponent(r.projectCode)}`}
+            onClick={(e) => e.stopPropagation()}
+            className="font-mono text-[11px] font-bold text-emerald-700 hover:underline"
+          >
+            {r.projectCode}
+          </Link>
           <p className="truncate text-[11px] text-slate-500">{r.projectName}</p>
         </div>
       ),

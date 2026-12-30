@@ -107,38 +107,54 @@ export async function releaseReservationAction(formData: FormData) {
   if (!id) return { ok: false as const, error: "Thiếu phiếu giữ chỗ" };
   const reservation = await prisma.stockReservation.findUnique({ where: { id } });
   if (!reservation) return { ok: false as const, error: "Không tìm thấy phiếu giữ chỗ" };
+  if (reservation.projectId) {
+    if (!(await canAccessProject(user, reservation.projectId))) {
+      return { ok: false as const, error: "Bạn chưa được phân công vào dự án này." };
+    }
+  } else if (user.role === "PM_SITE") {
+    return { ok: false as const, error: "Chỉ Giám đốc hoặc Thủ kho mới được giải phóng giữ chỗ kho chung." };
+  }
   if (reservation.status !== "ACTIVE") {
     return { ok: false as const, error: "Phiếu giữ chỗ không còn hiệu lực" };
   }
-  await prisma.$transaction(async (tx) => {
-    const updated = await tx.stockReservation.updateMany({
-      where: { id: reservation.id, status: "ACTIVE" },
-      data: { status: "RELEASED" },
-    });
-    if (updated.count !== 1) throw new Error("Phiếu giữ chỗ vừa được xử lý bởi giao dịch khác");
-    const balances = await tx.stockBalance.findMany({
-      where: { warehouseId: reservation.warehouseId, itemId: reservation.itemId },
-    });
-    const target = balances.find((b) => b.projectId === null) ?? balances[0];
-    if (target) {
-      await tx.stockBalance.update({
-        where: { id: target.id },
-        data: { reservedBaseQty: Math.max(0, target.reservedBaseQty - reservation.qty) },
+  try {
+    await prisma.$transaction(async (tx) => {
+      const updated = await tx.stockReservation.updateMany({
+        where: { id: reservation.id, status: "ACTIVE" },
+        data: { status: "RELEASED" },
       });
-    }
-    await writeAudit(
-      {
-        actor: user,
-        action: "STOCK_RESERVATION_RELEASED",
-        entityType: "STOCK_RESERVATION",
-        entityId: reservation.id,
-        projectId: reservation.projectId,
-        summary: `${user.name} giải phóng giữ chỗ ${reservation.reservationNo} (${reservation.qty})`,
-        metadata: { reservationNo: reservation.reservationNo, qty: reservation.qty },
-      },
-      tx
-    );
-  });
+      if (updated.count !== 1) throw new Error("Phiếu giữ chỗ vừa được xử lý bởi giao dịch khác");
+      const balances = await tx.stockBalance.findMany({
+        where: { warehouseId: reservation.warehouseId, itemId: reservation.itemId },
+      });
+      let remainingToRelease = reservation.qty;
+      const ordered = [...balances].sort((a, b) => (a.projectId === null ? -1 : b.projectId === null ? 1 : 0));
+      for (const bal of ordered) {
+        if (remainingToRelease <= 0.0001) break;
+        const releaseHere = Math.min(bal.reservedBaseQty, remainingToRelease);
+        if (releaseHere <= 0) continue;
+        await tx.stockBalance.update({
+          where: { id: bal.id },
+          data: { reservedBaseQty: { decrement: releaseHere } },
+        });
+        remainingToRelease -= releaseHere;
+      }
+      await writeAudit(
+        {
+          actor: user,
+          action: "STOCK_RESERVATION_RELEASED",
+          entityType: "STOCK_RESERVATION",
+          entityId: reservation.id,
+          projectId: reservation.projectId,
+          summary: `${user.name} giải phóng giữ chỗ ${reservation.reservationNo} (${reservation.qty})`,
+          metadata: { reservationNo: reservation.reservationNo, qty: reservation.qty },
+        },
+        tx
+      );
+    });
+  } catch (error) {
+    return { ok: false as const, error: error instanceof Error ? error.message : "Không giải phóng được giữ chỗ" };
+  }
   revalidateInventory();
   return { ok: true as const, message: `Đã giải phóng giữ chỗ ${reservation.reservationNo}` };
 }

@@ -1,6 +1,7 @@
 import { computeProjectBoqAllowance, type ProjectBoqAllowance } from "@/lib/boq";
 import { getAveragePurchaseCosts } from "@/lib/costing";
 import { prisma } from "@/lib/db";
+import { isProjectScopeExempt } from "@/lib/project-access";
 import { explodeBoqMaterialTakeoff } from "@/lib/domain/irrigation-math";
 import {
   computeProjectFinancialSummary,
@@ -34,7 +35,13 @@ export interface ProjectOverviewRow {
   finance: ProjectFinancialSummary;
 }
 
-async function buildProjectFinanceSummary(projectId: string) {
+async function buildProjectFinanceSummaries(
+  projectIds: string[]
+): Promise<Map<string, ProjectFinancialSummary>> {
+  const result = new Map<string, ProjectFinancialSummary>();
+  if (projectIds.length === 0) return result;
+
+  const projectFilter = { projectId: { in: projectIds } };
   const [
     contracts,
     approvedVos,
@@ -46,120 +53,150 @@ async function buildProjectFinanceSummary(projectId: string) {
     budgets,
     purchaseOrders,
   ] = await Promise.all([
-    prisma.contract.findMany({ where: { projectId } }),
+    prisma.contract.findMany({
+      where: { ...projectFilter, status: { not: "TERMINATED" } },
+    }),
     prisma.variationOrder.findMany({
-      where: { projectId, status: "APPROVED" },
+      where: { ...projectFilter, status: "APPROVED" },
     }),
     prisma.stockMovement.findMany({
-      where: { projectId, status: "POSTED" },
+      where: { ...projectFilter, status: "POSTED" },
       include: { lines: true },
     }),
     prisma.laborTimesheet.findMany({
       // Chỉ tính lương đã được duyệt: phiếu có DSR phải ở trạng thái APPROVED
       where: {
-        projectId,
+        ...projectFilter,
         OR: [{ dsrId: null }, { dsr: { status: "APPROVED" } }],
       },
       include: { worker: true },
     }),
     prisma.subcontractOrder.findMany({
-      where: { projectId },
+      where: projectFilter,
       include: { progressRecords: true },
     }),
     prisma.projectExpense.findMany({
-      where: { projectId, status: { in: ["APPROVED", "PAID"] } },
+      where: { ...projectFilter, status: { in: ["APPROVED", "PAID"] } },
     }),
-    prisma.payment.findMany({ where: { projectId } }),
-    prisma.projectBudget.findMany({ where: { projectId } }),
+    prisma.payment.findMany({ where: projectFilter }),
+    prisma.projectBudget.findMany({ where: projectFilter }),
     prisma.purchaseOrder.findMany({
-      where: { projectId, status: { in: ["DRAFT", "SENT", "PARTIAL_RECEIVED"] } },
+      where: { ...projectFilter, status: { in: ["DRAFT", "SENT", "PARTIAL_RECEIVED"] } },
       include: { lines: true },
     }),
   ]);
 
-  const originalContractValue = contracts.reduce(
-    (sum, c) => sum + c.originalValue,
-    0
-  );
-  const approvedVoSellDelta = approvedVos.reduce(
-    (sum, v) => sum + v.sellDelta,
-    0
-  );
-
-  let issuedMaterialCost = 0;
-  let returnedMaterialCost = 0;
-  for (const m of stockMovements) {
-    const moveCost = m.lines.reduce((s, l) => s + l.totalCost, 0);
-    if (m.movementType === "ISSUE_PROJECT") issuedMaterialCost += moveCost;
-    if (m.movementType === "RETURN_PROJECT") returnedMaterialCost += moveCost;
-  }
-
-  let internalLaborCost = 0;
-  let casualLaborCost = 0;
-  for (const ts of timesheets) {
-    if (ts.worker.workerType === "INTERNAL_TECH") {
-      internalLaborCost += ts.computedLaborCost;
-    } else {
-      casualLaborCost += ts.computedLaborCost;
+  function groupByProject<T extends { projectId: string | null }>(rows: T[]) {
+    const map = new Map<string, T[]>();
+    for (const row of rows) {
+      if (!row.projectId) continue;
+      const list = map.get(row.projectId);
+      if (list) list.push(row);
+      else map.set(row.projectId, [row]);
     }
+    return map;
   }
 
-  const subcontractCertifiedCost = subcontracts.reduce(
-    (sum, ord) =>
-      sum +
-      ord.progressRecords.reduce((s, rec) => s + rec.certifiedAmount, 0),
-    0
-  );
-  // Chi phí đã cam kết: PO còn chưa nhận hàng + phần giá trị giao khoán chưa nghiệm thu
-  const committedMaterialCost = purchaseOrders.reduce(
-    (sum, po) =>
-      sum +
-      po.lines.reduce(
-        (s, l) => s + Math.max(0, l.qty - l.receivedBaseQty) * l.unitPrice,
-        0
-      ),
-    0
-  );
-  const committedSubcontractCost = subcontracts.reduce((sum, ord) => {
-    const certified = ord.progressRecords.reduce((s, rec) => s + rec.certifiedAmount, 0);
-    return sum + Math.max(0, ord.contractAmount - certified);
-  }, 0);
+  const contractsByProj = groupByProject(contracts);
+  const vosByProj = groupByProject(approvedVos);
+  const movesByProj = groupByProject(stockMovements);
+  const tsByProj = groupByProject(timesheets);
+  const subByProj = groupByProject(subcontracts);
+  const expByProj = groupByProject(expenses);
+  const payByProj = groupByProject(payments);
+  const budgetByProj = groupByProject(budgets);
+  const poByProj = groupByProject(purchaseOrders);
 
-  let equipmentRentalExpense = 0;
-  let siteOverheadExpense = 0;
-  for (const e of expenses) {
-    if (e.expenseCategory === "EQUIPMENT_RENTAL") {
-      equipmentRentalExpense += e.amount;
-    } else {
-      siteOverheadExpense += e.amount;
+  for (const projectId of projectIds) {
+    const pContracts = contractsByProj.get(projectId) ?? [];
+    const pVos = vosByProj.get(projectId) ?? [];
+    const pMoves = movesByProj.get(projectId) ?? [];
+    const pTs = tsByProj.get(projectId) ?? [];
+    const pSub = subByProj.get(projectId) ?? [];
+    const pExp = expByProj.get(projectId) ?? [];
+    const pPay = payByProj.get(projectId) ?? [];
+    const pBudget = budgetByProj.get(projectId) ?? [];
+    const pPo = poByProj.get(projectId) ?? [];
+
+    const originalContractValue = pContracts.reduce((sum, c) => sum + c.originalValue, 0);
+    const approvedVoSellDelta = pVos.reduce((sum, v) => sum + v.sellDelta, 0);
+
+    let issuedMaterialCost = 0;
+    let returnedMaterialCost = 0;
+    for (const m of pMoves) {
+      const moveCost = m.lines.reduce((s, l) => s + l.totalCost, 0);
+      if (m.movementType === "ISSUE_PROJECT") issuedMaterialCost += moveCost;
+      if (m.movementType === "RETURN_PROJECT") returnedMaterialCost += moveCost;
     }
-  }
 
-  let cashInTotal = 0;
-  let cashOutTotal = 0;
-  for (const p of payments) {
-    if (p.direction === "INBOUND_AR") cashInTotal += p.amount;
-    if (p.direction === "OUTBOUND_AP") cashOutTotal += p.amount;
-  }
+    let internalLaborCost = 0;
+    let casualLaborCost = 0;
+    for (const ts of pTs) {
+      if (ts.worker.workerType === "INTERNAL_TECH") internalLaborCost += ts.computedLaborCost;
+      else casualLaborCost += ts.computedLaborCost;
+    }
 
-  return computeProjectFinancialSummary({
-    originalContractValue,
-    approvedVoSellDelta,
-    issuedMaterialCost,
-    returnedMaterialCost,
-    internalLaborCost,
-    casualLaborCost,
-    subcontractCertifiedCost,
-    equipmentRentalExpense,
-    siteOverheadExpense,
-    cashInTotal,
-    cashOutTotal,
-    budgets,
-    committedByCategory: {
-      MATERIAL: committedMaterialCost,
-      SUBCONTRACT: committedSubcontractCost,
-    },
-  });
+    const subcontractCertifiedCost = pSub.reduce(
+      (sum, ord) => sum + ord.progressRecords.reduce((s, rec) => s + rec.certifiedAmount, 0),
+      0
+    );
+    // Chi phí đã cam kết: PO còn chưa nhận hàng + phần giá trị giao khoán chưa nghiệm thu
+    const committedMaterialCost = pPo.reduce(
+      (sum, po) =>
+        sum +
+        po.lines.reduce(
+          (s, l) => s + Math.max(0, l.baseQty - l.receivedBaseQty) * l.unitPrice,
+          0
+        ),
+      0
+    );
+    const committedSubcontractCost = pSub.reduce((sum, ord) => {
+      const certified = ord.progressRecords.reduce((s, rec) => s + rec.certifiedAmount, 0);
+      return sum + Math.max(0, ord.contractAmount - certified);
+    }, 0);
+
+    let equipmentRentalExpense = 0;
+    let siteOverheadExpense = 0;
+    for (const e of pExp) {
+      if (e.expenseCategory === "EQUIPMENT_RENTAL") equipmentRentalExpense += e.amount;
+      else siteOverheadExpense += e.amount;
+    }
+
+    let cashInTotal = 0;
+    let cashOutTotal = 0;
+    for (const p of pPay) {
+      if (p.direction === "INBOUND_AR") cashInTotal += p.amount;
+      if (p.direction === "OUTBOUND_AP") cashOutTotal += p.amount;
+    }
+
+    result.set(
+      projectId,
+      computeProjectFinancialSummary({
+        originalContractValue,
+        approvedVoSellDelta,
+        issuedMaterialCost,
+        returnedMaterialCost,
+        internalLaborCost,
+        casualLaborCost,
+        subcontractCertifiedCost,
+        equipmentRentalExpense,
+        siteOverheadExpense,
+        cashInTotal,
+        cashOutTotal,
+        budgets: pBudget,
+        committedByCategory: {
+          MATERIAL: committedMaterialCost,
+          SUBCONTRACT: committedSubcontractCost,
+        },
+      })
+    );
+  }
+  return result;
+}
+
+async function buildProjectFinanceSummary(projectId: string) {
+  const map = await buildProjectFinanceSummaries([projectId]);
+  return map.get(projectId)!;
 }
 
 export async function getDashboardOverview(accessibleProjectIds?: string[] | null) {
@@ -197,45 +234,42 @@ export async function getDashboardOverview(accessibleProjectIds?: string[] | nul
       }),
     ]);
 
-  const projectRows: ProjectOverviewRow[] = await Promise.all(
-    projects.map(async (p) => {
-      const finance = await buildProjectFinanceSummary(p.id);
-      const avgProgressPct =
-        p.tasks.length > 0
-          ? Math.round(
-              (p.tasks.reduce((s, t) => s + t.progressPct, 0) /
-                p.tasks.length) *
-                10
-            ) / 10
-          : 0;
-      return {
-        id: p.id,
-        code: p.code,
-        name: p.name,
-        customerId: p.customerId,
-        customerName: p.customer.name,
-        segment: p.segment,
-        status: p.status,
-        totalAreaM2: p.totalAreaM2,
-        pmName: p.pmName,
-        designEngineerName: p.designEngineerName,
-        provinceCode: p.provinceCode,
-        provinceName: p.province?.name ?? null,
-        communeCode: p.communeCode,
-        communeName: p.commune?.name ?? null,
-        siteAddress: p.siteAddress,
-        addressDetail: p.addressDetail ?? p.siteAddress ?? null,
-        lat: p.lat,
-        lng: p.lng,
-        siteRadiusM: p.siteRadiusM,
-        startDate: p.startDate ? p.startDate.toISOString() : null,
-        targetEndDate: p.targetEndDate ? p.targetEndDate.toISOString() : null,
-        createdAt: p.createdAt.toISOString(),
-        avgProgressPct,
-        finance,
-      };
-    })
-  );
+  const financeByProject = await buildProjectFinanceSummaries(projects.map((p) => p.id));
+  const projectRows: ProjectOverviewRow[] = projects.map((p) => {
+    const finance = financeByProject.get(p.id)!;
+    const avgProgressPct =
+      p.tasks.length > 0
+        ? Math.round(
+            (p.tasks.reduce((s, t) => s + t.progressPct, 0) / p.tasks.length) * 10
+          ) / 10
+        : 0;
+    return {
+      id: p.id,
+      code: p.code,
+      name: p.name,
+      customerId: p.customerId,
+      customerName: p.customer.name,
+      segment: p.segment,
+      status: p.status,
+      totalAreaM2: p.totalAreaM2,
+      pmName: p.pmName,
+      designEngineerName: p.designEngineerName,
+      provinceCode: p.provinceCode,
+      provinceName: p.province?.name ?? null,
+      communeCode: p.communeCode,
+      communeName: p.commune?.name ?? null,
+      siteAddress: p.siteAddress,
+      addressDetail: p.addressDetail ?? p.siteAddress ?? null,
+      lat: p.lat,
+      lng: p.lng,
+      siteRadiusM: p.siteRadiusM,
+      startDate: p.startDate ? p.startDate.toISOString() : null,
+      targetEndDate: p.targetEndDate ? p.targetEndDate.toISOString() : null,
+      createdAt: p.createdAt.toISOString(),
+      avgProgressPct,
+      finance,
+    };
+  });
 
   const totals = projectRows.reduce(
     (acc, row) => ({
@@ -985,7 +1019,7 @@ export async function getMobileProjects(
   userId: string,
   role?: string
 ): Promise<MobileProjectItem[]> {
-  const exempt = !role || ["DIRECTOR", "ACCOUNTING", "WAREHOUSE", "SALES"].includes(role);
+  const exempt = !role || isProjectScopeExempt(role);
   const projects = await prisma.project.findMany({
     where: exempt ? undefined : { members: { some: { userId } } },
     include: {
@@ -1076,7 +1110,7 @@ export interface MobileFieldData {
 export async function getMobileFieldData(
   user?: { id: string; role: string }
 ): Promise<MobileFieldData> {
-  const exempt = !user || ["DIRECTOR", "ACCOUNTING", "WAREHOUSE", "SALES"].includes(user.role);
+  const exempt = !user || isProjectScopeExempt(user.role);
   const [projects, workers, workItems] = await Promise.all([
     prisma.project.findMany({
       where: exempt ? undefined : { members: { some: { userId: user!.id } } },
@@ -1113,7 +1147,7 @@ export interface MobileExpenseFormData {
 export async function getMobileExpenseFormData(
   user?: { id: string; role: string }
 ): Promise<MobileExpenseFormData> {
-  const exempt = !user || ["DIRECTOR", "ACCOUNTING", "WAREHOUSE", "SALES"].includes(user.role);
+  const exempt = !user || isProjectScopeExempt(user.role);
   const [projects, categories, templates] = await Promise.all([
     prisma.project.findMany({
       where: exempt ? undefined : { members: { some: { userId: user!.id } } },

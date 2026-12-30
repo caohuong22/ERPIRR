@@ -1,15 +1,13 @@
 import { redirect } from "next/navigation";
-import { ActionButton, EditModalButton } from "@/components/edit-modal";
+import { AssetsGrid } from "@/components/erp-data-grids";
+import { EditModalButton } from "@/components/edit-modal";
 import {
   createFixedAssetAction,
-  deleteFixedAssetAction,
-  disposeFixedAssetAction,
   postDepreciationAction,
-  updateFixedAssetAction,
 } from "@/app/asset-actions";
 import { getSession } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { formatDateVi, formatVnd } from "@/lib/format";
+import { formatVnd } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 
@@ -144,96 +142,30 @@ export default async function AssetsPage() {
 
       <section className="space-y-2">
         <h2 className="text-base font-semibold text-slate-900">Danh sách tài sản ({rows.length})</h2>
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-          <table className="w-full min-w-[1050px] text-left text-sm">
-            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-              <tr>
-                <th className="px-4 py-2.5">Mã / Tên tài sản</th>
-                <th className="px-4 py-2.5">Nhóm / Dự án</th>
-                <th className="px-4 py-2.5">Ngày mua</th>
-                <th className="px-4 py-2.5 text-right">Nguyên giá</th>
-                <th className="px-4 py-2.5 text-right">KH tháng</th>
-                <th className="px-4 py-2.5 text-right">KH luỹ kế</th>
-                <th className="px-4 py-2.5 text-right">Còn lại</th>
-                <th className="px-4 py-2.5">Trạng thái</th>
-                <th className="px-4 py-2.5 text-right">Thao tác</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {rows.length === 0 && (
-                <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-slate-500">
-                    Chưa có tài sản nào. Bấm “+ Thêm tài sản” để khai báo.
-                  </td>
-                </tr>
-              )}
-              {rows.map((a) => (
-                <tr key={a.id} className={a.status === "DISPOSED" ? "bg-slate-50/60 text-slate-500" : ""}>
-                  <td className="px-4 py-2.5">
-                    <p className="font-mono text-[11px] font-bold text-emerald-700">{a.assetCode}</p>
-                    <p className="text-xs font-semibold text-slate-900">{a.name}</p>
-                    {a.serialNo && <p className="text-[11px] text-slate-500">Serial: {a.serialNo}</p>}
-                  </td>
-                  <td className="px-4 py-2.5 text-xs text-slate-600">
-                    {CATEGORY_LABELS[a.category] ?? a.category}
-                    <p className="text-[11px] text-slate-500">{a.project ? `${a.project.code} — ${a.project.name}` : "Công ty"}</p>
-                  </td>
-                  <td className="px-4 py-2.5 text-xs text-slate-600">{formatDateVi(a.purchaseDate)}</td>
-                  <td className="px-4 py-2.5 text-right tabular-nums text-xs">{formatVnd(a.purchaseCost)}</td>
-                  <td className="px-4 py-2.5 text-right tabular-nums text-xs">{formatVnd(a.monthly)}</td>
-                  <td className="px-4 py-2.5 text-right tabular-nums text-xs text-amber-700">{formatVnd(a.accumulated)}</td>
-                  <td className="px-4 py-2.5 text-right font-semibold tabular-nums text-xs">{formatVnd(a.bookValue)}</td>
-                  <td className="px-4 py-2.5 text-xs">
-                    {a.status === "ACTIVE" ? (
-                      <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-                        Đang dùng · còn {a.remainingMonths} tháng
-                      </span>
-                    ) : (
-                      <span className="rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-                        Đã thanh lý {a.disposedAt ? formatDateVi(a.disposedAt) : ""}
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-4 py-2.5 text-right">
-                    <div className="flex flex-wrap justify-end gap-1.5">
-                      <EditModalButton
-                        title={`Sửa tài sản ${a.assetCode}`}
-                        action={updateFixedAssetAction}
-                        hiddenFields={{ id: a.id }}
-                        fields={[
-                          { name: "name", label: "Tên tài sản *", defaultValue: a.name, required: true, fullWidth: true },
-                          { name: "serialNo", label: "Serial / biển số", defaultValue: a.serialNo ?? "" },
-                          { name: "projectId", label: "Gắn dự án", type: "select", options: projectOptions, defaultValue: a.projectId ?? "" },
-                          { name: "location", label: "Vị trí / người quản lý", defaultValue: a.location ?? "" },
-                          { name: "notes", label: "Ghi chú", type: "textarea", defaultValue: a.notes ?? "", fullWidth: true },
-                        ]}
-                        triggerLabel="Sửa"
-                      />
-                      {a.status === "ACTIVE" && (
-                        <ActionButton
-                          action={disposeFixedAssetAction}
-                          fields={{ id: a.id, note: "Thanh lý theo xác nhận trên hệ thống" }}
-                          label="Thanh lý"
-                          confirmText={`Thanh lý tài sản ${a.assetCode} — ${a.name}?`}
-                          className="rounded-md border border-amber-200 bg-white px-2 py-1 text-[11px] font-semibold text-amber-700 hover:bg-amber-50"
-                        />
-                      )}
-                      {session.user.role === "DIRECTOR" && a.depreciations.length === 0 && (
-                        <ActionButton
-                          action={deleteFixedAssetAction}
-                          fields={{ id: a.id }}
-                          label="Xoá"
-                          confirmText={`Xoá tài sản ${a.assetCode}?`}
-                          className="rounded-md border border-rose-200 bg-white px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50"
-                        />
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <AssetsGrid
+          rows={rows.map((a) => ({
+            id: a.id,
+            assetCode: a.assetCode,
+            name: a.name,
+            category: a.category,
+            serialNo: a.serialNo,
+            purchaseDate: a.purchaseDate.toISOString(),
+            purchaseCost: a.purchaseCost,
+            accumulated: a.accumulated,
+            bookValue: a.bookValue,
+            monthly: a.monthly,
+            usefulLifeMonths: a.usefulLifeMonths,
+            remainingMonths: a.remainingMonths,
+            projectId: a.projectId,
+            projectCode: a.project?.code ?? null,
+            location: a.location,
+            notes: a.notes,
+            status: a.status,
+            depreciationCount: a.depreciations.length,
+          }))}
+          projectOptions={projectOptions}
+          isDirector={session.user.role === "DIRECTOR"}
+        />
       </section>
 
       <section className="space-y-2">

@@ -94,7 +94,13 @@ function toWorkerEditData(r: WorkerGridRow) {
   };
 }
 
-export function WorkersGrid({ rows }: { rows: WorkerGridRow[] }) {
+export function WorkersGrid({
+  rows,
+  canManageWorkers = false,
+}: {
+  rows: WorkerGridRow[];
+  canManageWorkers?: boolean;
+}) {
   const typeOptions = Object.entries(WORKER_TYPE_LABELS).map(([value, label]) => ({ value, label }));
   const levelOptions = Array.from(new Set(rows.map((r) => r.skillLevel))).map((level) => ({
     value: level,
@@ -225,21 +231,25 @@ export function WorkersGrid({ rows }: { rows: WorkerGridRow[] }) {
           </strong>
         </span>
       )}
-      rowActions={(r) => (
-        <>
-          <WorkerEditForm worker={toWorkerEditData(r)} size="sm" label="Sửa" />
-          <VoidActionForm
-            action={toggleWorkerActiveAction}
-            fields={{ workerId: r.id, nextActive: String(!r.isActive) }}
-            label={r.isActive ? "Tạm ngưng" : "Kích hoạt"}
-            className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${
-              r.isActive
-                ? "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-            }`}
-          />
-        </>
-      )}
+      rowActions={
+        canManageWorkers
+          ? (r) => (
+              <>
+                <WorkerEditForm worker={toWorkerEditData(r)} size="sm" label="Sửa" />
+                <VoidActionForm
+                  action={toggleWorkerActiveAction}
+                  fields={{ workerId: r.id, nextActive: String(!r.isActive) }}
+                  label={r.isActive ? "Tạm ngưng" : "Kích hoạt"}
+                  className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+                    r.isActive
+                      ? "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                      : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                  }`}
+                />
+              </>
+            )
+          : undefined
+      }
       renderDrawerTitle={(r) => (
         <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
           <div>
@@ -249,7 +259,7 @@ export function WorkersGrid({ rows }: { rows: WorkerGridRow[] }) {
               {WORKER_TYPE_LABELS[r.workerType] ?? r.workerType} · Bậc {r.skillLevel} · {r.phone ?? "Chưa có SĐT"}
             </p>
           </div>
-          <WorkerEditForm worker={toWorkerEditData(r)} size="sm" />
+          {canManageWorkers && <WorkerEditForm worker={toWorkerEditData(r)} size="sm" />}
         </div>
       )}
       renderDrawer={(r) => (

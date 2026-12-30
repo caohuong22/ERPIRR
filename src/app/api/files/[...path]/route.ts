@@ -34,26 +34,59 @@ export async function GET(
     return new Response("Forbidden", { status: 403 });
   }
 
-  // Vai trò hiện trường chỉ được xem chứng từ/ảnh thuộc dự án được phân công
-  const accessibleProjectIds = await getAccessibleProjectIds(session.user);
-  if (accessibleProjectIds !== null) {
-    if (accessibleProjectIds.length === 0) {
-      return new Response("Forbidden", { status: 403 });
-    }
-    const [claim, dsrCount] = await Promise.all([
-      prisma.expenseClaim.findFirst({
-        where: { receiptPath: relativeKey, projectId: { in: accessibleProjectIds } },
-        select: { id: true },
-      }),
-      prisma.dailySiteReport.count({
-        where: {
-          projectId: { in: accessibleProjectIds },
-          photosJson: { contains: relativeKey },
-        },
-      }),
-    ]);
-    if (!claim && dsrCount === 0) {
-      return new Response("Forbidden", { status: 403 });
+  // Chứng từ tạm ứng/chi phí và ảnh DSR:
+  // - Giám đốc & Kế toán xem được toàn bộ
+  // - Kỹ sư sở hữu phiếu chi luôn xem được chứng từ của mình
+  // - Vai trò hiện trường (DESIGN/PM_SITE/OM_TECH) chỉ xem file thuộc dự án được phân công
+  // - WAREHOUSE & SALES không được xem chứng từ chi phí ví của người khác
+  const role = session.user.role;
+  const isFinanceAdmin = role === "DIRECTOR" || role === "ACCOUNTING";
+  if (!isFinanceAdmin) {
+    if (relativeKey.startsWith("claims/")) {
+      const accessibleProjectIds = await getAccessibleProjectIds(session.user);
+      const claim = await prisma.expenseClaim.findFirst({
+        where: { receiptPath: relativeKey },
+        select: { projectId: true, wallet: { select: { userId: true } } },
+      });
+      if (!claim) return new Response("Forbidden", { status: 403 });
+      const isOwner = claim.wallet.userId === session.user.id;
+      const inMemberProject =
+        Array.isArray(accessibleProjectIds) && accessibleProjectIds.includes(claim.projectId);
+      if (!isOwner && !inMemberProject) {
+        return new Response("Forbidden", { status: 403 });
+      }
+    } else {
+      const accessibleProjectIds = await getAccessibleProjectIds(session.user);
+      if (accessibleProjectIds !== null) {
+        if (accessibleProjectIds.length === 0) {
+          return new Response("Forbidden", { status: 403 });
+        }
+        const dsrCount = await prisma.dailySiteReport.count({
+          where: {
+            projectId: { in: accessibleProjectIds },
+            photosJson: { contains: relativeKey },
+          },
+        });
+        if (dsrCount === 0) {
+          return new Response("Forbidden", { status: 403 });
+        }
+      } else {
+        // WAREHOUSE/SALES chỉ xem ảnh DSR khi trực tiếp là thành viên dự án đó
+        const memberProjectIds = (
+          await prisma.projectMember.findMany({
+            where: { userId: session.user.id },
+            select: { projectId: true },
+          })
+        ).map((m) => m.projectId);
+        if (memberProjectIds.length === 0) return new Response("Forbidden", { status: 403 });
+        const dsrCount = await prisma.dailySiteReport.count({
+          where: {
+            projectId: { in: memberProjectIds },
+            photosJson: { contains: relativeKey },
+          },
+        });
+        if (dsrCount === 0) return new Response("Forbidden", { status: 403 });
+      }
     }
   }
 

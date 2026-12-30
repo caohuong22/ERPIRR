@@ -24,6 +24,14 @@ const qaqcUpdateSchema = z.object({
   measuredFlowM3h: z.coerce.number().min(0).optional(),
   controllerProgram: z.string().trim().optional(),
   coverageCheck: z.string().trim().optional(),
+  specItem: z.string().trim().optional(),
+  specBrand: z.string().trim().optional(),
+  lotRef: z.string().trim().optional(),
+  inspectedQty: z.string().trim().optional(),
+  hiddenWork: z.string().trim().optional(),
+  elevationSpec: z.string().trim().optional(),
+  asBuiltDocs: z.string().trim().optional(),
+  omGuide: z.string().trim().optional(),
   signedByClientName: z.string().trim().optional(),
 });
 
@@ -41,6 +49,14 @@ export async function updateQaqcFormAction(formData: FormData) {
     measuredFlowM3h: formData.get("measuredFlowM3h") || undefined,
     controllerProgram: formData.get("controllerProgram") || undefined,
     coverageCheck: formData.get("coverageCheck") || undefined,
+    specItem: formData.get("specItem") || undefined,
+    specBrand: formData.get("specBrand") || undefined,
+    lotRef: formData.get("lotRef") || undefined,
+    inspectedQty: formData.get("inspectedQty") || undefined,
+    hiddenWork: formData.get("hiddenWork") || undefined,
+    elevationSpec: formData.get("elevationSpec") || undefined,
+    asBuiltDocs: formData.get("asBuiltDocs") || undefined,
+    omGuide: formData.get("omGuide") || undefined,
     signedByClientName: formData.get("signedByClientName") || undefined,
   });
   if (!parsed.success) {
@@ -59,22 +75,41 @@ export async function updateQaqcFormAction(formData: FormData) {
     }
   }
 
-  let formPayloadJson = existing.formPayloadJson;
+  const nextPayload: Record<string, unknown> = {};
   if (existing.formType === "PRESSURE_TEST") {
-    formPayloadJson = JSON.stringify({
-      testPressureBar: d.testPressureBar ?? 7.0,
-      durationMinutes: d.durationMinutes ?? 60,
-      result: d.result ?? "ĐẠT",
-    });
+    if (d.testPressureBar !== undefined) nextPayload.testPressureBar = d.testPressureBar;
+    if (d.durationMinutes !== undefined) nextPayload.durationMinutes = d.durationMinutes;
+    if (d.result) nextPayload.result = d.result;
   } else if (existing.formType === "COMMISSIONING") {
-    formPayloadJson = JSON.stringify({
-      measuredFlowM3h: d.measuredFlowM3h ?? 4.5,
-      controllerProgram: d.controllerProgram || "05:30 AM - 15 phút",
-      coverageCheck: d.coverageCheck || "Đạt độ phủ > 95%",
-    });
+    if (d.measuredFlowM3h !== undefined) nextPayload.measuredFlowM3h = d.measuredFlowM3h;
+    if (d.controllerProgram) nextPayload.controllerProgram = d.controllerProgram;
+    if (d.coverageCheck) nextPayload.coverageCheck = d.coverageCheck;
+  } else if (existing.formType === "SUBMITTAL") {
+    if (d.specItem) nextPayload.specItem = d.specItem;
+    if (d.specBrand) nextPayload.specBrand = d.specBrand;
+    if (d.result) nextPayload.result = d.result;
+  } else if (existing.formType === "MIR") {
+    if (d.lotRef) nextPayload.lotRef = d.lotRef;
+    if (d.inspectedQty) nextPayload.inspectedQty = d.inspectedQty;
+    if (d.result) nextPayload.result = d.result;
+  } else if (existing.formType === "WIR") {
+    if (d.hiddenWork) nextPayload.hiddenWork = d.hiddenWork;
+    if (d.elevationSpec) nextPayload.elevationSpec = d.elevationSpec;
+    if (d.result) nextPayload.result = d.result;
+  } else if (existing.formType === "HANDOVER") {
+    if (d.asBuiltDocs) nextPayload.asBuiltDocs = d.asBuiltDocs;
+    if (d.omGuide) nextPayload.omGuide = d.omGuide;
+    if (d.result) nextPayload.result = d.result;
   }
+  const formPayloadJson = Object.keys(nextPayload).length > 0 ? JSON.stringify(nextPayload) : null;
 
   const signedName = d.signedByClientName?.trim() || null;
+  const nextStatus =
+    d.result === "KHÔNG ĐẠT"
+      ? "REJECTED_REWORK"
+      : signedName
+        ? "APPROVED"
+        : "SUBMITTED";
   await prisma.qaqcForm.update({
     where: { id: existing.id },
     data: {
@@ -83,7 +118,7 @@ export async function updateQaqcFormAction(formData: FormData) {
       formPayloadJson,
       signedByClientName: signedName,
       signedAt: signedName ? (existing.signedAt ?? new Date()) : null,
-      status: signedName ? "APPROVED" : "SUBMITTED",
+      status: nextStatus,
     },
   });
 

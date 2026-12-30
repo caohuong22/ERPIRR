@@ -12,11 +12,12 @@ const {
     boqVersion: { findFirst: vi.fn() },
     stockMovement: { findMany: vi.fn(), create: vi.fn() },
     stockMovementLine: { findMany: vi.fn() },
-    stockBalance: { findFirst: vi.fn(), update: vi.fn(), create: vi.fn() },
+    stockBalance: { findFirst: vi.fn(), update: vi.fn(), updateMany: vi.fn(), create: vi.fn() },
     auditLog: { create: vi.fn() },
   };
   const prismaMock = {
-    item: { findUnique: vi.fn() },
+    item: { findUnique: vi.fn(), findMany: vi.fn() },
+    stockBalance: { findMany: vi.fn() },
     $transaction: vi.fn(),
   };
   return {
@@ -104,6 +105,9 @@ beforeEach(() => {
   txMock.boqVersion.findFirst.mockResolvedValue(null);
   txMock.stockMovement.findMany.mockResolvedValue([]);
   txMock.stockMovementLine.findMany.mockResolvedValue([]);
+  txMock.stockBalance.updateMany.mockResolvedValue({ count: 1 });
+  prismaMock.item.findMany.mockResolvedValue([]);
+  prismaMock.stockBalance.findMany.mockResolvedValue([]);
 });
 
 describe("createStockMovementAction", () => {
@@ -176,9 +180,9 @@ describe("createStockMovementAction", () => {
         },
       }),
     });
-    expect(txMock.stockBalance.update).toHaveBeenCalledWith({
-      where: { id: "bal-1" },
-      data: { onHandBaseQty: 600 },
+    expect(txMock.stockBalance.updateMany).toHaveBeenCalledWith({
+      where: { id: "bal-1", onHandBaseQty: { gte: 400 } },
+      data: { onHandBaseQty: { decrement: 400 } },
     });
     expect(writeAuditMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -204,8 +208,28 @@ describe("createStockMovementAction", () => {
       error: "Tồn kho không đủ cho Ống HDPE Ø25: cần 400, hiện có 100",
     });
     expect(txMock.stockMovement.create).not.toHaveBeenCalled();
+    expect(txMock.stockBalance.updateMany).not.toHaveBeenCalled();
     expect(txMock.stockBalance.update).not.toHaveBeenCalled();
     expect(writeAuditMock).not.toHaveBeenCalled();
+  });
+
+  it("chặn xuất kho lấn vào phần tồn đang giữ chỗ (reservedBaseQty)", async () => {
+    prismaMock.item.findUnique.mockResolvedValue(pipeItem);
+    txMock.stockBalance.findFirst.mockResolvedValue({
+      id: "bal-1",
+      onHandBaseQty: 500,
+      reservedBaseQty: 200,
+    });
+
+    const result = await createStockMovementAction(issueForm());
+
+    expect(result).toEqual({
+      ok: false,
+      error:
+        "Tồn kho khả dụng không đủ cho Ống HDPE Ø25: cần 400, hiện có 500 (đang giữ chỗ 200, khả dụng 300)",
+    });
+    expect(txMock.stockBalance.updateMany).not.toHaveBeenCalled();
+    expect(txMock.stockMovement.create).not.toHaveBeenCalled();
   });
 
   it("chặn vượt định mức BOQ với thủ kho; Giám đốc tích ghi đè mới được duyệt", async () => {
@@ -317,13 +341,13 @@ describe("createStockMovementAction", () => {
         toWarehouseId: "wh-2",
       }),
     });
-    expect(txMock.stockBalance.update).toHaveBeenCalledWith({
-      where: { id: "bal-src" },
-      data: { onHandBaseQty: 15 },
+    expect(txMock.stockBalance.updateMany).toHaveBeenCalledWith({
+      where: { id: "bal-src", onHandBaseQty: { gte: 5 } },
+      data: { onHandBaseQty: { decrement: 5 } },
     });
     expect(txMock.stockBalance.update).toHaveBeenCalledWith({
       where: { id: "bal-dst" },
-      data: { onHandBaseQty: 8 },
+      data: { onHandBaseQty: { increment: 5 } },
     });
   });
 
@@ -362,9 +386,9 @@ describe("createStockMovementAction", () => {
         },
       }),
     });
-    expect(txMock.stockBalance.update).toHaveBeenCalledWith({
-      where: { id: "bal-comp" },
-      data: { onHandBaseQty: 4 },
+    expect(txMock.stockBalance.updateMany).toHaveBeenCalledWith({
+      where: { id: "bal-comp", onHandBaseQty: { gte: 6 } },
+      data: { onHandBaseQty: { decrement: 6 } },
     });
   });
 });
