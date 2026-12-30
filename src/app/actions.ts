@@ -758,6 +758,116 @@ export async function rejectDailySiteReportAction(formData: FormData) {
   return { ok: true };
 }
 
+export async function reopenDailySiteReportAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR"]);
+  if (!user) return { ok: false, error: ACCESS_DENIED_MESSAGE };
+  const dsrId = String(formData.get("dsrId") ?? "");
+  if (!dsrId) return { ok: false, error: "Thiếu phiếu DSR" };
+
+  const dsr = await prisma.dailySiteReport.findUnique({
+    where: { id: dsrId },
+    include: {
+      project: { select: { code: true } },
+      workLogs: true,
+      timesheets: true,
+    },
+  });
+  if (!dsr) return { ok: false, error: "Không tìm thấy phiếu DSR" };
+  if (!(await canAccessProject(user, dsr.projectId))) {
+    return { ok: false, error: "Bạn chưa được phân công vào dự án này." };
+  }
+  if (dsr.status !== "APPROVED") {
+    return { ok: false, error: "Chỉ hoàn tác được DSR đã duyệt (APPROVED)" };
+  }
+  const period = dsr.reportDate.toISOString().slice(0, 7);
+  const payrollLock = await prisma.payrollLock.findUnique({ where: { period } });
+  if (payrollLock) {
+    return {
+      ok: false,
+      error: `Kỳ lương ${period} đã bị khóa bởi ${payrollLock.lockedBy} — không thể hoàn tác DSR trong kỳ này.`,
+    };
+  }
+  if (dsr.timesheets.some((t) => t.settlementId)) {
+    return { ok: false, error: "Chấm công của DSR đã được quyết toán lương — không thể hoàn tác." };
+  }
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      const updated = await tx.dailySiteReport.updateMany({
+        where: { id: dsr.id, status: "APPROVED" },
+        data: { status: "SUBMITTED", approvedBy: null, approvedAt: null },
+      });
+      if (updated.count !== 1) {
+        throw new Error("DSR vừa được xử lý bởi giao dịch khác");
+      }
+
+      for (const log of dsr.workLogs) {
+        if (!log.taskId) continue;
+        const task = await tx.projectTask.findUnique({ where: { id: log.taskId } });
+        if (!task || task.projectId !== dsr.projectId) continue;
+        const nextCompleted = Math.max(
+          0,
+          Math.round((task.completedQty - log.qtyDoneToday) * 1000) / 1000
+        );
+        const nextPct =
+          task.targetQty > 0
+            ? Math.min(100, Math.round((nextCompleted / task.targetQty) * 1000) / 10)
+            : 0;
+        await tx.projectTask.update({
+          where: { id: task.id },
+          data: {
+            completedQty: nextCompleted,
+            progressPct: nextPct,
+            status:
+              nextCompleted <= 0.0001
+                ? "NOT_STARTED"
+                : nextPct >= 100
+                  ? "DONE"
+                  : "IN_PROGRESS",
+          },
+        });
+      }
+
+      await tx.laborTimesheet.updateMany({
+        where: { dsrId: dsr.id },
+        data: { approvedBy: null },
+      });
+      await tx.projectExpense.updateMany({
+        where: { dsrId: dsr.id, status: "APPROVED" },
+        data: { status: "DRAFT", approvedBy: null },
+      });
+
+      await writeAudit(
+        {
+          actor: user,
+          action: "DAILY_SITE_REPORT_REOPENED",
+          entityType: "DAILY_SITE_REPORT",
+          entityId: dsr.id,
+          projectId: dsr.projectId,
+          summary: `${user.name} hoàn tác duyệt DSR ${dsr.reportNo} — ${dsr.project.code}: trả về chờ duyệt, trừ lại tiến độ WBS & tạm loại lương/chi phí khỏi P&L`,
+          metadata: {
+            reportNo: dsr.reportNo,
+            workLogCount: dsr.workLogs.length,
+            timesheetCount: dsr.timesheets.length,
+          },
+        },
+        tx
+      );
+    });
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Không hoàn tác được DSR",
+    };
+  }
+
+  revalidatePath("/site-work");
+  revalidatePath("/");
+  revalidatePath("/workforce");
+  revalidatePath(`/projects/${dsr.projectId}`);
+  return { ok: true };
+}
+
 export async function deleteDailySiteReportAction(formData: FormData) {
   const user = await requireRole(["DIRECTOR", "PM_SITE"]);
   if (!user) {

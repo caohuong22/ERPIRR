@@ -44,6 +44,7 @@ async function buildProjectFinanceSummary(projectId: string) {
     expenses,
     payments,
     budgets,
+    purchaseOrders,
   ] = await Promise.all([
     prisma.contract.findMany({ where: { projectId } }),
     prisma.variationOrder.findMany({
@@ -70,6 +71,10 @@ async function buildProjectFinanceSummary(projectId: string) {
     }),
     prisma.payment.findMany({ where: { projectId } }),
     prisma.projectBudget.findMany({ where: { projectId } }),
+    prisma.purchaseOrder.findMany({
+      where: { projectId, status: { in: ["DRAFT", "SENT", "PARTIAL_RECEIVED"] } },
+      include: { lines: true },
+    }),
   ]);
 
   const originalContractValue = contracts.reduce(
@@ -105,6 +110,20 @@ async function buildProjectFinanceSummary(projectId: string) {
       ord.progressRecords.reduce((s, rec) => s + rec.certifiedAmount, 0),
     0
   );
+  // Chi phí đã cam kết: PO còn chưa nhận hàng + phần giá trị giao khoán chưa nghiệm thu
+  const committedMaterialCost = purchaseOrders.reduce(
+    (sum, po) =>
+      sum +
+      po.lines.reduce(
+        (s, l) => s + Math.max(0, l.qty - l.receivedBaseQty) * l.unitPrice,
+        0
+      ),
+    0
+  );
+  const committedSubcontractCost = subcontracts.reduce((sum, ord) => {
+    const certified = ord.progressRecords.reduce((s, rec) => s + rec.certifiedAmount, 0);
+    return sum + Math.max(0, ord.contractAmount - certified);
+  }, 0);
 
   let equipmentRentalExpense = 0;
   let siteOverheadExpense = 0;
@@ -136,6 +155,10 @@ async function buildProjectFinanceSummary(projectId: string) {
     cashInTotal,
     cashOutTotal,
     budgets,
+    committedByCategory: {
+      MATERIAL: committedMaterialCost,
+      SUBCONTRACT: committedSubcontractCost,
+    },
   });
 }
 

@@ -49,4 +49,49 @@ describe("project-finance P&L and cashflow", () => {
     );
     expect(casualBudget?.alertStatus).toBe("OVER_BUDGET");
   });
+
+  it("cộng chi phí cam kết (PO/giao khoán) vào tỷ lệ sử dụng và cảnh báo vượt trần", () => {
+    const summary = computeProjectFinancialSummary({
+      originalContractValue: 500_000_000,
+      approvedVoSellDelta: 0,
+      issuedMaterialCost: 180_000_000,
+      returnedMaterialCost: 0,
+      internalLaborCost: 0,
+      casualLaborCost: 0,
+      subcontractCertifiedCost: 20_000_000,
+      equipmentRentalExpense: 0,
+      siteOverheadExpense: 0,
+      cashInTotal: 0,
+      cashOutTotal: 0,
+      budgets: [
+        {
+          costCategory: "MATERIAL",
+          baselineAmount: 200_000_000,
+          voAdjustedAmount: 0,
+          currentCapAmount: 200_000_000,
+        },
+        {
+          costCategory: "SUBCONTRACT",
+          baselineAmount: 100_000_000,
+          voAdjustedAmount: 0,
+          currentCapAmount: 100_000_000,
+        },
+      ],
+      committedByCategory: {
+        MATERIAL: 30_000_000,
+        SUBCONTRACT: 60_000_000,
+      },
+    });
+
+    const material = summary.budgetVariances.find((b) => b.costCategory === "MATERIAL");
+    expect(material?.committedCost).toBe(30_000_000);
+    expect(material?.availableAfterCommit).toBe(-10_000_000);
+    expect(material?.utilizationPct).toBe(105);
+    expect(material?.alertStatus).toBe("OVER_BUDGET");
+
+    const subcontract = summary.budgetVariances.find((b) => b.costCategory === "SUBCONTRACT");
+    expect(subcontract?.availableAfterCommit).toBe(20_000_000);
+    expect(subcontract?.utilizationPct).toBe(80);
+    expect(subcontract?.alertStatus).toBe("OK");
+  });
 });

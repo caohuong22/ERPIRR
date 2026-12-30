@@ -65,6 +65,7 @@ import {
   approveDailySiteReportAction,
   deleteDailySiteReportAction,
   rejectDailySiteReportAction,
+  reopenDailySiteReportAction,
 } from "../actions";
 import {
   approveBoqVersionAction,
@@ -179,6 +180,78 @@ describe("DSR approval workflow", () => {
     expect(res).toEqual({ ok: true });
     expect(txMock.projectTask.update).not.toHaveBeenCalled();
     expect(txMock.dailySiteReport.delete).toHaveBeenCalledWith({ where: { id: "dsr3" } });
+  });
+});
+
+describe("DSR reopen (unapprove)", () => {
+  it("Giám đốc hoàn tác DSR đã duyệt: trừ lại WBS, bỏ duyệt chấm công & chi phí", async () => {
+    prismaMock.dailySiteReport = {
+      findUnique: vi.fn().mockResolvedValue({
+        id: "dsr4",
+        reportNo: "DSR-2026-00004",
+        projectId: "p1",
+        status: "APPROVED",
+        reportDate: new Date("2026-12-10T00:00:00.000Z"),
+        project: { code: "P1" },
+        workLogs: [{ taskId: "t1", qtyDoneToday: 5 }],
+        timesheets: [{ id: "ts1", settlementId: null }],
+      }),
+    };
+    prismaMock.payrollLock = { findUnique: vi.fn().mockResolvedValue(null) };
+    txMock.dailySiteReport.updateMany.mockResolvedValue({ count: 1 });
+    txMock.projectTask.findUnique.mockResolvedValue({
+      id: "t1",
+      projectId: "p1",
+      targetQty: 10,
+      completedQty: 10,
+      progressPct: 100,
+    });
+
+    const res = await reopenDailySiteReportAction(fd({ dsrId: "dsr4" }));
+
+    expect(res).toEqual({ ok: true });
+    expect(txMock.dailySiteReport.updateMany).toHaveBeenCalledWith({
+      where: { id: "dsr4", status: "APPROVED" },
+      data: { status: "SUBMITTED", approvedBy: null, approvedAt: null },
+    });
+    expect(txMock.projectTask.update).toHaveBeenCalledWith({
+      where: { id: "t1" },
+      data: { completedQty: 5, progressPct: 50, status: "IN_PROGRESS" },
+    });
+    expect(txMock.laborTimesheet.updateMany).toHaveBeenCalledWith({
+      where: { dsrId: "dsr4" },
+      data: { approvedBy: null },
+    });
+    expect(txMock.projectExpense.updateMany).toHaveBeenCalledWith({
+      where: { dsrId: "dsr4", status: "APPROVED" },
+      data: { status: "DRAFT", approvedBy: null },
+    });
+    expect(writeAuditMock).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "DAILY_SITE_REPORT_REOPENED" }),
+      txMock
+    );
+  });
+
+  it("chặn hoàn tác DSR trong kỳ lương đã khóa hoặc đã quyết toán", async () => {
+    prismaMock.dailySiteReport = {
+      findUnique: vi.fn().mockResolvedValue({
+        id: "dsr5",
+        reportNo: "DSR-2026-00005",
+        projectId: "p1",
+        status: "APPROVED",
+        reportDate: new Date("2026-12-10T00:00:00.000Z"),
+        project: { code: "P1" },
+        workLogs: [],
+        timesheets: [{ id: "ts2", settlementId: "st1" }],
+      }),
+    };
+    prismaMock.payrollLock = { findUnique: vi.fn().mockResolvedValue(null) };
+
+    const res = await reopenDailySiteReportAction(fd({ dsrId: "dsr5" }));
+
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toContain("quyết toán");
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
   });
 });
 

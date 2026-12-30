@@ -262,6 +262,14 @@ export function QaqcFormsGrid({ rows, canEdit = false }: { rows: QaqcGridRow[]; 
             {r.projectCode} — {r.projectName}
             {r.zoneCode ? ` · Zone ${r.zoneCode}` : ""}
           </p>
+          <a
+            href={`/print/qaqc/${r.id}`}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-1.5 inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            In / Xuất PDF biên bản
+          </a>
         </div>
       )}
       renderDrawer={(r) => (

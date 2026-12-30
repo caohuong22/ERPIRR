@@ -1161,7 +1161,8 @@ export function ProjectTabs(props: ProjectTabsProps) {
                     <th className="px-4 py-2.5">Nhóm chi phí</th>
                     <th className="px-4 py-2.5 text-right">Trần Ngân sách</th>
                     <th className="px-4 py-2.5 text-right">Thực tế đã ghi nhận</th>
-                    <th className="px-4 py-2.5 text-right">Còn lại</th>
+                    <th className="px-4 py-2.5 text-right">Đã cam kết (PO/GK)</th>
+                    <th className="px-4 py-2.5 text-right">Còn khả dụng</th>
                     <th className="px-4 py-2.5 text-right">Tỷ lệ dùng</th>
                     <th className="px-4 py-2.5">Cảnh báo</th>
                   </tr>
@@ -1176,8 +1177,15 @@ export function ProjectTabs(props: ProjectTabsProps) {
                       <td className="px-4 py-2.5 text-right font-semibold">
                         {formatVnd(bv.actualCost)}
                       </td>
-                      <td className="px-4 py-2.5 text-right">
-                        {formatVnd(bv.remainingAmount)}
+                      <td className="px-4 py-2.5 text-right text-sky-700">
+                        {formatVnd(bv.committedCost)}
+                      </td>
+                      <td
+                        className={`px-4 py-2.5 text-right font-medium ${
+                          bv.availableAfterCommit < 0 ? "text-rose-600" : "text-slate-700"
+                        }`}
+                      >
+                        {formatVnd(bv.availableAfterCommit)}
                       </td>
                       <td className="px-4 py-2.5 text-right font-medium">
                         {bv.utilizationPct}%

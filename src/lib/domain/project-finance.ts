@@ -26,13 +26,20 @@ export interface ProjectFinancialInput {
   cashInTotal: number;
   cashOutTotal: number;
   budgets: BudgetLineInput[];
+  /** Chi phí đã cam kết nhưng chưa phát sinh thực tế (PO chưa nhận đủ, giá trị giao khoán còn lại) */
+  committedByCategory?: Record<string, number>;
 }
 
 export interface BudgetCategoryVariance {
   costCategory: string;
   budgetCap: number;
   actualCost: number;
+  committedCost: number;
+  /** Còn khả dụng sau khi trừ cả thực tế và cam kết */
+  availableAfterCommit: number;
+  /** % sử dụng trên cơ sở thực tế + cam kết */
   utilizationPct: number;
+  /** Còn lại trên cơ sở thực tế (giữ tương thích) */
   remainingAmount: number;
   alertStatus: "OK" | "WARNING" | "OVER_BUDGET";
 }
@@ -87,11 +94,14 @@ export function computeProjectFinancialSummary(
     SITE_OVERHEAD: input.siteOverheadExpense,
   };
 
+  const committedByCategory = input.committedByCategory ?? {};
   const budgetVariances: BudgetCategoryVariance[] = input.budgets.map((b) => {
     const actualCost = actualByCategory[b.costCategory] ?? 0;
+    const committedCost = Math.max(0, committedByCategory[b.costCategory] ?? 0);
     const budgetCap = b.currentCapAmount;
+    const exposure = actualCost + committedCost;
     const utilizationPct =
-      budgetCap > 0 ? Math.round((actualCost / budgetCap) * 1000) / 10 : 0;
+      budgetCap > 0 ? Math.round((exposure / budgetCap) * 1000) / 10 : 0;
     const alertStatus: BudgetCategoryVariance["alertStatus"] =
       utilizationPct > 100
         ? "OVER_BUDGET"
@@ -103,6 +113,8 @@ export function computeProjectFinancialSummary(
       costCategory: b.costCategory,
       budgetCap,
       actualCost,
+      committedCost,
+      availableAfterCommit: budgetCap - exposure,
       utilizationPct,
       remainingAmount: budgetCap - actualCost,
       alertStatus,

@@ -4,9 +4,11 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import {
+  BarChart3,
   ClipboardCheck,
   Droplets,
   FolderKanban,
+  HandCoins,
   HardHat,
   LayoutDashboard,
   LogOut,
@@ -25,6 +27,7 @@ const NAV_ITEMS: Array<{
   label: string;
   icon: typeof LayoutDashboard;
   directorOnly?: boolean;
+  roles?: string[];
 }> = [
   { href: "/", label: "Tổng quan & P&L", icon: LayoutDashboard },
   { href: "/projects", label: "Dự án, BOQ & Hợp đồng", icon: FolderKanban },
@@ -35,6 +38,8 @@ const NAV_ITEMS: Array<{
   { href: "/wallet", label: "Ví tạm ứng Kỹ sư", icon: Wallet },
   { href: "/qaqc", label: "Form QA/QC MEPF", icon: ClipboardCheck },
   { href: "/warranty", label: "Bảo hành & Dịch vụ O&M", icon: ClipboardCheck },
+  { href: "/payroll", label: "Bảng lương tháng", icon: HandCoins, roles: ["DIRECTOR", "ACCOUNTING"] },
+  { href: "/reports", label: "Báo cáo & Công nợ", icon: BarChart3, roles: ["DIRECTOR", "ACCOUNTING"] },
   { href: "/staff", label: "Nhân viên & Tài khoản", icon: UserCog, directorOnly: true },
 ];
 
@@ -70,7 +75,11 @@ export function ErpShell({ user, children }: ErpShellProps) {
 
   const NavLinks = () => (
     <nav className="flex flex-1 flex-col gap-1 overflow-y-auto px-3 py-4">
-      {NAV_ITEMS.filter((item) => !item.directorOnly || user.role === "DIRECTOR").map((item) => {
+      {NAV_ITEMS.filter(
+        (item) =>
+          (!item.directorOnly || user.role === "DIRECTOR") &&
+          (!item.roles || item.roles.includes(user.role))
+      ).map((item) => {
         const Icon = item.icon;
         const active = isActive(item.href);
         return (

@@ -2,6 +2,7 @@ import {
   approveDailySiteReportAction,
   deleteDailySiteReportAction,
   rejectDailySiteReportAction,
+  reopenDailySiteReportAction,
 } from "@/app/actions";
 import { ActionButton } from "@/components/edit-modal";
 import { DsrForm } from "@/components/dsr-form";
@@ -195,6 +196,15 @@ export default async function SiteWorkPage() {
                           className="rounded-full border border-amber-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-700 hover:bg-amber-50 disabled:opacity-50"
                         />
                       </>
+                    )}
+                    {dsr.status === "APPROVED" && role === "DIRECTOR" && (
+                      <ActionButton
+                        action={reopenDailySiteReportAction}
+                        fields={{ dsrId: dsr.id }}
+                        label="Hoàn tác duyệt"
+                        confirmText={`Hoàn tác duyệt DSR ${dsr.reportNo}? Hệ thống sẽ trả DSR về chờ duyệt, trừ lại tiến độ WBS và tạm loại lương/chi phí khỏi P&L cho tới khi duyệt lại.`}
+                        className="rounded-full border border-amber-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-700 hover:bg-amber-50 disabled:opacity-50"
+                      />
                     )}
                     {(role === "DIRECTOR" || (role === "PM_SITE" && dsr.status !== "APPROVED")) && (
                       <ActionButton
