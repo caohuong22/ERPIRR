@@ -51,41 +51,41 @@ export function WorkforceForms({ projects, workers }: WorkforceFormsProps) {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-2.5 shadow-xs">
         <button
           type="button"
           onClick={() => toggle("WORKER")}
-          className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
         >
           <UserPlus className="h-4 w-4" />
-          <span>+ Thêm Nhân công (Nội bộ / Thời vụ)</span>
+          <span>+ Thêm nhân công</span>
         </button>
 
         <button
           type="button"
           onClick={() => toggle("SETTLEMENT")}
-          className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
         >
           <Wallet className="h-4 w-4" />
-          <span>+ Tạm ứng / Chi trả Lương thợ</span>
+          <span>+ Tạm ứng / Chi lương</span>
         </button>
 
         <button
           type="button"
           onClick={() => toggle("SUBCONTRACTOR")}
-          className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
         >
           <Users className="h-4 w-4" />
-          <span>+ Thêm Đội thi công / Thầu phụ</span>
+          <span>+ Thêm thầu phụ</span>
         </button>
 
         <button
           type="button"
           onClick={() => toggle("WORK_ITEM")}
-          className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
         >
           <Wrench className="h-4 w-4" />
-          <span>+ Thêm Đầu việc Công tác chuẩn</span>
+          <span>+ Thêm công tác</span>
         </button>
       </div>
 

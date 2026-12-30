@@ -223,7 +223,18 @@ export function ProcurementWorkspace({
 }) {
   const [message, setMessage] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
   const [pending, startTransition] = useTransition();
+  const [formTab, setFormTab] = useState<"NONE" | "SUPPLIER" | "MR" | "PO" | "INVOICE">("NONE");
+  const toggleFormTab = (tab: typeof formTab) => {
+    setMessage(null);
+    setFormTab((prev) => (prev === tab ? "NONE" : tab));
+  };
   const canCreateInvoice = canCreatePo || canPayInvoice;
+  const formTabButtonClass = (active: boolean) =>
+    `rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+      active
+        ? "border-emerald-600 bg-emerald-600 text-white"
+        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+    }`;
   const defaultWarehouseId =
     warehouses.find((w) => w.warehouseType === "MAIN")?.id ?? warehouses[0]?.id ?? "";
 
@@ -283,6 +294,7 @@ export function ProcurementWorkspace({
         setInvAmount("");
         setInvNotes("");
         setInvDueDate("");
+        setFormTab("NONE");
       } else {
         setMessage({ tone: "err", text: res.error ?? "Không ghi nhận được hóa đơn NCC" });
       }
@@ -300,6 +312,7 @@ export function ProcurementWorkspace({
         setSupName("");
         setSupBrand("");
         setSupPhone("");
+        setFormTab("NONE");
       } else {
         setMessage({ tone: "err", text: res.error ?? "Không thêm được nhà cung cấp" });
       }
@@ -322,6 +335,7 @@ export function ProcurementWorkspace({
       if (res.ok) {
         setMessage({ tone: "ok", text: res.message ?? "Đã tạo yêu cầu vật tư." });
         setMrLines([{ key: newKey(), itemId: items[0]?.id ?? "", qty: "1" }]);
+        setFormTab("NONE");
       } else {
         setMessage({ tone: "err", text: res.error ?? "Không tạo được yêu cầu vật tư" });
       }
@@ -352,6 +366,7 @@ export function ProcurementWorkspace({
             unitPrice: String(items[0]?.standardCost ?? 0),
           },
         ]);
+        setFormTab("NONE");
       } else {
         setMessage({ tone: "err", text: res.error ?? "Không tạo được đơn mua hàng" });
       }
@@ -579,9 +594,36 @@ export function ProcurementWorkspace({
       )}
 
       {(canManageSupplier || canCreateMr || canCreatePo || canCreateInvoice) && (
-        <div className="grid gap-4 xl:grid-cols-2 2xl:grid-cols-4">
-          {canManageSupplier && (
-            <form onSubmit={submitSupplier} className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+        <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="mr-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
+              Tạo mới:
+            </span>
+            {canManageSupplier && (
+              <button type="button" onClick={() => toggleFormTab("SUPPLIER")} className={formTabButtonClass(formTab === "SUPPLIER")}>
+                + Nhà cung cấp
+              </button>
+            )}
+            {canCreateMr && (
+              <button type="button" onClick={() => toggleFormTab("MR")} className={formTabButtonClass(formTab === "MR")}>
+                + Yêu cầu vật tư (MR)
+              </button>
+            )}
+            {canCreatePo && (
+              <button type="button" onClick={() => toggleFormTab("PO")} className={formTabButtonClass(formTab === "PO")}>
+                + Đơn mua hàng (PO)
+              </button>
+            )}
+            {canCreateInvoice && (
+              <button type="button" onClick={() => toggleFormTab("INVOICE")} className={formTabButtonClass(formTab === "INVOICE")}>
+                + Hóa đơn NCC
+              </button>
+            )}
+          </div>
+
+          <div className="mt-3 grid gap-4">
+          {formTab === "SUPPLIER" && canManageSupplier && (
+            <form onSubmit={submitSupplier} className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
               <h2 className="text-sm font-bold text-slate-900">Thêm nhà cung cấp</h2>
               <div className="mt-2.5 space-y-2.5 text-xs">
                 <input value={supName} onChange={(e) => setSupName(e.target.value)} name="name" required placeholder="Tên NCC *" className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs" />
@@ -600,8 +642,8 @@ export function ProcurementWorkspace({
             </form>
           )}
 
-          {canCreateMr && (
-            <form onSubmit={submitMr} className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+          {formTab === "MR" && canCreateMr && (
+            <form onSubmit={submitMr} className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
               <h2 className="text-sm font-bold text-slate-900">Tạo yêu cầu vật tư (MR)</h2>
               <div className="mt-2.5 space-y-2.5 text-xs">
                 <select value={mrProjectId} onChange={(e) => setMrProjectId(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs">
@@ -649,8 +691,8 @@ export function ProcurementWorkspace({
             </form>
           )}
 
-          {canCreatePo && (
-            <form onSubmit={submitPo} className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+          {formTab === "PO" && canCreatePo && (
+            <form onSubmit={submitPo} className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
               <h2 className="text-sm font-bold text-slate-900">Tạo đơn mua hàng (PO)</h2>
               <div className="mt-2.5 space-y-2.5 text-xs">
                 <select value={poSupplierId} onChange={(e) => setPoSupplierId(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs">
@@ -719,8 +761,8 @@ export function ProcurementWorkspace({
             </form>
           )}
 
-          {canCreateInvoice && (
-            <form onSubmit={submitInvoice} className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+          {formTab === "INVOICE" && canCreateInvoice && (
+            <form onSubmit={submitInvoice} className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
               <h2 className="text-sm font-bold text-slate-900">Ghi nhận công nợ NCC / HĐ đầu vào</h2>
               <div className="mt-2.5 space-y-2.5 text-xs">
                 <select value={invSupplierId} onChange={(e) => { setInvSupplierId(e.target.value); setInvPoId(""); }} className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs">
@@ -759,6 +801,7 @@ export function ProcurementWorkspace({
               </button>
             </form>
           )}
+          </div>
         </div>
       )}
 
@@ -914,7 +957,7 @@ export function ProcurementWorkspace({
                   <InlineActionButton
                     action={paySupplierInvoiceAction}
                     fields={{ invoiceId: r.id, amount: String(r.outstanding) }}
-                    label="Thanh toán đủ"
+                    label="Thanh toán"
                   />
                 )}
                 {canEdit && (

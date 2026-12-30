@@ -786,13 +786,18 @@ export function SmartGrid<T>({
                   const isNumeric = numericIds.has(header.column.id);
                   const sorted = header.column.getIsSorted();
                   const isSelect = header.column.id === "__select";
+                  const isActions = header.column.id === "__actions";
                   return (
                     <th
                       key={header.id}
                       scope="col"
                       className={`whitespace-nowrap px-3 py-2.5 text-[11px] font-bold uppercase tracking-wide text-slate-500 ${
                         isNumeric ? "text-right" : "text-left"
-                      } ${isSelect ? "w-8" : ""}`}
+                      } ${isSelect ? "w-8" : ""} ${
+                        isActions
+                          ? "sticky right-0 z-10 bg-slate-50 shadow-[-6px_0_8px_-6px_rgba(15,23,42,0.12)]"
+                          : ""
+                      }`}
                     >
                       {header.isPlaceholder ? null : isSelect ? null : header.column.getCanSort() ? (
                         <button
@@ -858,11 +863,16 @@ export function SmartGrid<T>({
                   >
                     {row.getVisibleCells().map((cell) => {
                       const isNumeric = numericIds.has(cell.column.id);
+                      const isActions = cell.column.id === "__actions";
                       return (
                         <td
                           key={cell.id}
                           className={`px-3 py-2.5 align-middle ${isNumeric ? "text-right" : ""} ${
                             cell.column.id === "__select" ? "w-8" : ""
+                          } ${
+                            isActions
+                              ? "sticky right-0 z-[1] bg-white shadow-[-6px_0_8px_-6px_rgba(15,23,42,0.12)]"
+                              : ""
                           }`}
                         >
                           {cell.getIsPlaceholder()

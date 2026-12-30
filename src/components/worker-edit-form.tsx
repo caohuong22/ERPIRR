@@ -19,9 +19,11 @@ export interface WorkerEditData {
 export function WorkerEditForm({
   worker,
   size = "sm",
+  label = "Sửa nhân công",
 }: {
   worker: WorkerEditData;
   size?: "sm" | "md";
+  label?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -62,7 +64,7 @@ export function WorkerEditForm({
     <>
       <button type="button" onClick={openModal} className={triggerClass}>
         <Pencil className={size === "sm" ? "h-3 w-3" : "h-4 w-4"} />
-        <span>Sửa nhân công</span>
+        <span>{label}</span>
       </button>
 
       {open && (

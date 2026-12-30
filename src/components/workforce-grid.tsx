@@ -215,7 +215,7 @@ export function WorkersGrid({ rows }: { rows: WorkerGridRow[] }) {
       )}
       rowActions={(r) => (
         <>
-          <WorkerEditForm worker={toWorkerEditData(r)} size="sm" />
+          <WorkerEditForm worker={toWorkerEditData(r)} size="sm" label="Sửa" />
           <VoidActionForm
             action={toggleWorkerActiveAction}
             fields={{ workerId: r.id, nextActive: String(!r.isActive) }}
