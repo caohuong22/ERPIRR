@@ -1,0 +1,13 @@
+# Caddyfile — reverse proxy HTTPS tự động (Let's Encrypt) cho ERPIRR
+# Đặt DOMAIN trong .env (VD: erp.congty.vn). Chạy cùng docker-compose.prod.yml
+# hoặc native: caddy run --config deploy/Caddyfile --envfile .env
+
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:3000
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		-Server
+	}
+}

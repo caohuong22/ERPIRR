@@ -1,0 +1,23 @@
+# systemd unit — VPS native Ubuntu/Debian
+# sudo cp deploy/erpirr.service /etc/systemd/system/erpirr.service
+# sudo systemctl daemon-reload && sudo systemctl enable --now erpirr
+[Unit]
+Description=ERPIRR Next.js standalone
+After=network.target postgresql.service
+
+[Service]
+Type=simple
+User=erpirr
+WorkingDirectory=/opt/erpirr
+EnvironmentFile=/opt/erpirr/.env
+Environment=NODE_ENV=production
+Environment=PORT=3000
+Environment=HOSTNAME=127.0.0.1
+ExecStart=/usr/bin/node /opt/erpirr/.next/standalone/server.js
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

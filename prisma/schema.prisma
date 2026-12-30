@@ -1,0 +1,1048 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// 0. HỆ THỐNG: NGƯỜI DÙNG & BỘ ĐẾM CHỨNG TỪ
+// ==========================================
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  role         String   @default("PM_SITE") // DIRECTOR | SALES | DESIGN | PM_SITE | WAREHOUSE | ACCOUNTING | OM_TECH
+  passwordHash String
+  isActive     Boolean  @default(true)
+  wallet       EngineerWallet?
+  projectMembers ProjectMember[]
+  comments     Comment[]
+  savedViews   SavedView[]
+  auditLogs    AuditLog[]
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model DocSequence {
+  key       String   @id
+  value     Int      @default(0)
+  updatedAt DateTime @updatedAt
+}
+
+// ==========================================
+// 0B. ĐỊA GIỚI HÀNH CHÍNH VN MỚI & VÍ TẠM ỨNG
+// ==========================================
+
+model Province {
+  code         Int        @id
+  name         String
+  codename     String?
+  divisionType String?
+  phoneCode    Int?
+  shortCode    String     @unique
+  communes     Commune[]
+  projects     Project[]
+  oldAliases   OldAlias[]
+}
+
+model Commune {
+  code         Int      @id
+  name         String
+  codename     String?
+  divisionType String?
+  provinceCode Int
+  province     Province @relation(fields: [provinceCode], references: [code], onDelete: Cascade)
+  projects     Project[]
+
+  @@index([provinceCode])
+}
+
+model OldAlias {
+  id                String   @id @default(cuid())
+  keyword           String
+  keywordNormalized String
+  type              String   // PROVINCE | DISTRICT
+  provinceCode      Int
+  province          Province @relation(fields: [provinceCode], references: [code], onDelete: Cascade)
+  source            String?
+
+  @@index([keywordNormalized])
+  @@index([provinceCode])
+}
+
+model CashCategory {
+  id           String        @id @default(cuid())
+  code         String        @unique
+  name         String
+  parentId     String?
+  parent       CashCategory? @relation("CashCategoryTree", fields: [parentId], references: [id])
+  children     CashCategory[] @relation("CashCategoryTree")
+  roleScope    String        @default("FIELD") // FIELD | ACCOUNTING | ALL
+  keywords     String?
+  defaultLimit Float         @default(0)
+  sortOrder    Int           @default(1)
+  isActive     Boolean       @default(true)
+  expenseClaims ExpenseClaim[]
+  contentTemplates ExpenseContentTemplate[]
+}
+
+model ExpenseContentTemplate {
+  id               String        @id @default(cuid())
+  name             String
+  normalizedName   String        @unique
+  categoryId       String?
+  category         CashCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  keywords         String?
+  defaultAmount    Float         @default(0)
+  isActive         Boolean       @default(true)
+  createdBy        String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  @@index([normalizedName])
+}
+
+model EngineerWallet {
+  id              String              @id @default(cuid())
+  userId          String              @unique
+  user            User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  balance         Float               @default(0)
+  advanceLimit    Float               @default(0)
+  transactions    WalletTransaction[]
+  advanceRequests CashAdvanceRequest[]
+  expenseClaims   ExpenseClaim[]
+  transfersOut    WalletTransfer[]    @relation("WalletTransferFrom")
+  transfersIn     WalletTransfer[]    @relation("WalletTransferTo")
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+}
+
+model CashAdvanceRequest {
+  id           String         @id @default(cuid())
+  requestNo    String         @unique
+  walletId     String
+  wallet       EngineerWallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  projectId    String
+  project      Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  amount       Float
+  purpose      String
+  status       String         @default("PENDING") // PENDING | APPROVED | REJECTED | DISBURSED
+  rejectReason String?
+  approvedBy   String?
+  approvedAt   DateTime?
+  disbursedBy  String?
+  disbursedAt  DateTime?
+  createdAt    DateTime       @default(now())
+}
+
+model ExpenseClaim {
+  id               String         @id @default(cuid())
+  claimNo          String         @unique
+  walletId         String
+  wallet           EngineerWallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  projectId        String
+  project          Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  categoryId       String
+  category         CashCategory   @relation(fields: [categoryId], references: [id])
+  amount           Float
+  description      String
+  expenseDate      DateTime       @default(now())
+  receiptPath      String?
+  status           String         @default("PENDING") // PENDING | APPROVED | REJECTED
+  rejectReason     String?
+  approvedBy       String?
+  approvedAt       DateTime?
+  projectExpenseId String?        @unique
+  projectExpense   ProjectExpense? @relation(fields: [projectExpenseId], references: [id])
+  createdAt        DateTime       @default(now())
+}
+
+model WalletTransaction {
+  id           String         @id @default(cuid())
+  txnNo        String         @unique
+  walletId     String
+  wallet       EngineerWallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  type         String         // ADVANCE | EXPENSE | REFUND | TRANSFER_IN | TRANSFER_OUT | ADJUSTMENT
+  amount       Float          // Số có dấu: + tăng ví, - giảm ví
+  balanceAfter Float
+  projectId    String?
+  project      Project?       @relation(fields: [projectId], references: [id])
+  refType      String?
+  refId        String?
+  note         String?
+  createdBy    String
+  createdAt    DateTime       @default(now())
+
+  // Mỗi chứng từ nguồn chỉ được ghi sổ ví 1 lần cho mỗi loại giao dịch (chống ghi đúp)
+  @@unique([refType, refId, type])
+  @@index([walletId, createdAt])
+}
+
+model WalletTransfer {
+  id           String         @id @default(cuid())
+  transferNo   String         @unique
+  fromWalletId String
+  fromWallet   EngineerWallet @relation("WalletTransferFrom", fields: [fromWalletId], references: [id], onDelete: Cascade)
+  toWalletId   String
+  toWallet     EngineerWallet @relation("WalletTransferTo", fields: [toWalletId], references: [id], onDelete: Cascade)
+  amount       Float
+  note         String?
+  status       String         @default("PENDING") // PENDING | ACCEPTED | REJECTED
+  createdBy    String
+  acceptedBy   String?
+  acceptedAt   DateTime?
+  createdAt    DateTime       @default(now())
+}
+
+// ==========================================
+// 1. MASTER DATA: ĐỐI TÁC, KHO & VẬT TƯ
+// ==========================================
+
+model Customer {
+  id             String    @id @default(cuid())
+  code           String    @unique
+  name           String
+  customerType   String    @default("INDIVIDUAL") // INDIVIDUAL | CONTRACTOR | FARM | DEALER
+  phone          String?
+  email          String?
+  taxCode        String?
+  billingAddress String?
+  creditLimit    Float     @default(0)
+  projects       Project[]
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+}
+
+model Supplier {
+  id             String          @id @default(cuid())
+  code           String          @unique
+  name           String
+  brandSpecialty String?
+  phone          String?
+  paymentTerms   String?
+  leadTimeDays   Int             @default(7)
+  purchaseOrders PurchaseOrder[]
+  invoices       PurchaseInvoice[]
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+}
+
+model Warehouse {
+  id             String          @id @default(cuid())
+  code           String          @unique
+  name           String
+  warehouseType  String          @default("MAIN") // MAIN | BRANCH | SITE
+  projectId      String?
+  project        Project?        @relation(fields: [projectId], references: [id])
+  stockBalances  StockBalance[]
+  outgoingMoves  StockMovement[] @relation("FromWarehouse")
+  incomingMoves  StockMovement[] @relation("ToWarehouse")
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+}
+
+model Item {
+  id                   String                @id @default(cuid())
+  sku                  String                @unique
+  partNumber           String?
+  name                 String
+  itemType             String                @default("PRODUCT") // PRODUCT | KIT | LABOR | SERVICE
+  category             String                // PUMP | FILTER | VALVE | CONTROLLER | SPRINKLER | DRIP | PIPE | FITTING | FERTIGATION | ELECTRICAL
+  brand                String?
+  baseUom              String                @default("pcs") // m | pcs | set | day
+  specsJson            String?
+  standardCost         Float                 @default(0)
+  listPrice            Float                 @default(0)
+  trackSerial          Boolean               @default(false)
+  uomConversions       ItemUomConversion[]
+  kitComponents        ItemKitComponent[]    @relation("KitParent")
+  usedInKits           ItemKitComponent[]    @relation("KitComponent")
+  substitutes          ItemSubstitute[]      @relation("BaseItem")
+  substituteFor        ItemSubstitute[]      @relation("SubstituteItem")
+  boqLines             BoqLine[]
+  voLines              VariationOrderLine[]
+  mrLines              MaterialRequestLine[]
+  poLines              PurchaseOrderLine[]
+  stockBalances        StockBalance[]
+  stockMovementLines   StockMovementLine[]
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+}
+
+model ItemUomConversion {
+  id                String  @id @default(cuid())
+  itemId            String
+  item              Item    @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  uomName           String  // VD: "Cuộn 200m", "Cây 4m", "Hộp 50c"
+  factorToBase      Float
+  isDefaultPurchase Boolean @default(false)
+  isDefaultSale     Boolean @default(false)
+
+  @@unique([itemId, uomName])
+}
+
+model ItemKitComponent {
+  id              String  @id @default(cuid())
+  kitItemId       String
+  kitItem         Item    @relation("KitParent", fields: [kitItemId], references: [id], onDelete: Cascade)
+  componentItemId String
+  componentItem   Item    @relation("KitComponent", fields: [componentItemId], references: [id])
+  quantityPerKit  Float
+  uom             String
+  note            String?
+
+  @@unique([kitItemId, componentItemId])
+}
+
+model ItemSubstitute {
+  id               String  @id @default(cuid())
+  itemId           String
+  item             Item    @relation("BaseItem", fields: [itemId], references: [id], onDelete: Cascade)
+  substituteItemId String
+  substituteItem   Item    @relation("SubstituteItem", fields: [substituteItemId], references: [id])
+  equivalenceNote  String?
+
+  @@unique([itemId, substituteItemId])
+}
+
+// ==========================================
+// 2. DỰ ÁN, KHẢO SÁT & KỸ THUẬT BOQ
+// ==========================================
+
+model Project {
+  id                 String                   @id @default(cuid())
+  code               String                   @unique
+  name               String
+  customerId         String
+  customer           Customer                 @relation(fields: [customerId], references: [id])
+  segment            String                   @default("LANDSCAPE") // LANDSCAPE | AGRICULTURE
+  status             String                   @default("QUOTING") // LEAD | SURVEYING | QUOTING | SIGNED | EXECUTING | COMMISSIONING | HANDED_OVER | WARRANTY | CLOSED | CANCELLED
+  siteAddress        String?
+  provinceCode       Int?
+  province           Province?                @relation(fields: [provinceCode], references: [code])
+  communeCode        Int?
+  commune            Commune?                 @relation(fields: [communeCode], references: [code])
+  addressDetail      String?
+  lat                Float?
+  lng                Float?
+  siteRadiusM        Float                    @default(500)
+  totalAreaM2        Float                    @default(0)
+  pmName             String?
+  designEngineerName String?
+  startDate          DateTime?
+  targetEndDate      DateTime?
+  surveys            SiteSurvey[]
+  zones              IrrigationZone[]
+  boqVersions        BoqVersion[]
+  contracts          Contract[]
+  variationOrders    VariationOrder[]
+  budgets            ProjectBudget[]
+  warehouses         Warehouse[]
+  materialRequests   MaterialRequest[]
+  purchaseOrders     PurchaseOrder[]
+  stockBalances      StockBalance[]
+  stockMovements     StockMovement[]
+  tasks              ProjectTask[]
+  dailyReports       DailySiteReport[]
+  dailyWorkLogs      DailyWorkLog[]
+  timesheets         LaborTimesheet[]
+  laborSettlements   LaborAdvanceSettlement[]
+  qaqcForms          QaqcForm[]
+  subcontractOrders  SubcontractOrder[]
+  invoicesIpc        InvoiceIpc[]
+  payments           Payment[]
+  expenses           ProjectExpense[]
+  cashAdvanceRequests CashAdvanceRequest[]
+  expenseClaims      ExpenseClaim[]
+  walletTransactions WalletTransaction[]
+  warrantyRecords    WarrantyRecord[]
+  serviceTickets     ServiceTicket[]
+  members            ProjectMember[]
+  comments           Comment[]
+  purchaseInvoices   PurchaseInvoice[]
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
+}
+
+model SiteSurvey {
+  id                String   @id @default(cuid())
+  projectId         String
+  project           Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  surveyNo          String   @unique
+  surveyDate        DateTime @default(now())
+  waterSource       String   // CITY | WELL | POND | TANK
+  staticPressureBar Float    @default(0)
+  flowAvailableM3h  Float    @default(0)
+  powerSupply       String   @default("1P_220V") // 1P_220V | 3P_380V | SOLAR
+  cropOrLandscape   String?
+  notes             String?
+  createdAt         DateTime @default(now())
+}
+
+model IrrigationZone {
+  id                  String               @id @default(cuid())
+  projectId           String
+  project             Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  zoneCode            String
+  zoneName            String
+  areaM2              Float                @default(0)
+  emitterType         String               // SPRAY | ROTOR | BUBBLER | DRIP_LINE | MICRO_SPRINKLER
+  designFlowM3h       Float                @default(0)
+  workingPressureBar  Float                @default(0)
+  valveSize           String?
+  controllerStationNo Int?
+  scheduleNote        String?
+  boqLines            BoqLine[]
+  voLines             VariationOrderLine[]
+  mrLines             MaterialRequestLine[]
+  tasks               ProjectTask[]
+  dailyWorkLogs       DailyWorkLog[]
+  qaqcForms           QaqcForm[]
+
+  @@unique([projectId, zoneCode])
+}
+
+model BoqVersion {
+  id                 String       @id @default(cuid())
+  projectId          String
+  project            Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  versionNo          Int
+  title              String
+  status             String       @default("DRAFT") // DRAFT | SUBMITTED | APPROVED | REJECTED | SUPERSEDED
+  totalCost          Float        @default(0)
+  totalSellBeforeTax Float        @default(0)
+  vatRate            Float        @default(0.08)
+  vatAmount          Float        @default(0)
+  totalSellAfterTax  Float        @default(0)
+  marginPercent      Float        @default(0)
+  approvedBy         String?
+  approvedAt         DateTime?
+  sections           BoqSection[]
+  lines              BoqLine[]
+  contracts          Contract[]
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  @@unique([projectId, versionNo])
+}
+
+model BoqSection {
+  id              String       @id @default(cuid())
+  boqVersionId    String
+  boqVersion      BoqVersion   @relation(fields: [boqVersionId], references: [id], onDelete: Cascade)
+  parentSectionId String?
+  parentSection   BoqSection?  @relation("BoqSectionTree", fields: [parentSectionId], references: [id])
+  childSections   BoqSection[] @relation("BoqSectionTree")
+  sortOrder       Int          @default(1)
+  sectionCode     String
+  title           String
+  lines           BoqLine[]
+}
+
+model BoqLine {
+  id                  String               @id @default(cuid())
+  boqVersionId        String
+  boqVersion          BoqVersion           @relation(fields: [boqVersionId], references: [id], onDelete: Cascade)
+  sectionId           String
+  section             BoqSection           @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  zoneId              String?
+  zone                IrrigationZone?      @relation(fields: [zoneId], references: [id])
+  itemId              String
+  item                Item                 @relation(fields: [itemId], references: [id])
+  descriptionOverride String?
+  qty                 Float
+  uom                 String
+  wastagePct          Float                @default(0)
+  effectiveQty        Float
+  unitCost            Float
+  unitSellPrice       Float
+  lineCost            Float
+  lineTotal           Float
+  kitSnapshotJson     String?
+  voTargets           VariationOrderLine[]
+}
+
+// ==========================================
+// 3. HỢP ĐỒNG, PHÁT SINH VO & NGÂN SÁCH
+// ==========================================
+
+model Contract {
+  id                   String             @id @default(cuid())
+  contractNo           String             @unique
+  projectId            String
+  project              Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  approvedBoqVersionId String?
+  approvedBoqVersion   BoqVersion?        @relation(fields: [approvedBoqVersionId], references: [id])
+  signedDate           DateTime?
+  originalValue        Float              @default(0)
+  currentValue         Float              @default(0)
+  retentionPct         Float              @default(0.05)
+  warrantyMonths       Int                @default(12)
+  status               String             @default("ACTIVE") // ACTIVE | COMPLETED | TERMINATED
+  variationOrders      VariationOrder[]
+  milestones           PaymentMilestone[]
+  invoicesIpc          InvoiceIpc[]
+  warrantyRecords      WarrantyRecord[]
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+}
+
+model VariationOrder {
+  id            String               @id @default(cuid())
+  voNo          String               @unique
+  contractId    String
+  contract      Contract             @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  projectId     String
+  project       Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  reason        String               @default("CLIENT_CHANGE") // CLIENT_CHANGE | SITE_CONDITION | TECH_ADJUSTMENT
+  description   String
+  status        String               @default("DRAFT") // DRAFT | SUBMITTED | APPROVED | REJECTED
+  costDelta     Float                @default(0)
+  sellDelta     Float                @default(0)
+  daysExtension Int                  @default(0)
+  approvedAt    DateTime?
+  lines         VariationOrderLine[]
+  createdAt     DateTime             @default(now())
+}
+
+model VariationOrderLine {
+  id               String          @id @default(cuid())
+  voId             String
+  vo               VariationOrder  @relation(fields: [voId], references: [id], onDelete: Cascade)
+  action           String          @default("ADD") // ADD | MODIFY | REMOVE
+  targetBoqLineId  String?
+  targetBoqLine    BoqLine?        @relation(fields: [targetBoqLineId], references: [id])
+  zoneId           String?
+  zone             IrrigationZone? @relation(fields: [zoneId], references: [id])
+  itemId           String
+  item             Item            @relation(fields: [itemId], references: [id])
+  qtyDelta         Float
+  uom              String
+  unitCost         Float
+  unitSellPrice    Float
+}
+
+model ProjectBudget {
+  id               String  @id @default(cuid())
+  projectId        String
+  project          Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  costCategory     String  // MATERIAL | INTERNAL_LABOR | CASUAL_LABOR | SUBCONTRACT | EQUIPMENT_RENTAL | SITE_OVERHEAD
+  baselineAmount   Float   @default(0)
+  voAdjustedAmount Float   @default(0)
+  currentCapAmount Float   @default(0)
+
+  @@unique([projectId, costCategory])
+}
+
+model PaymentMilestone {
+  id               String       @id @default(cuid())
+  contractId       String
+  contract         Contract     @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  sequenceNo       Int
+  milestoneName    String
+  percentage       Float
+  amount           Float
+  triggerCondition String       // ON_SIGN | ON_DELIVERY | ON_PRESSURE_TEST | ON_HANDOVER | AFTER_WARRANTY
+  dueDate          DateTime?
+  status           String       @default("PENDING") // PENDING | READY | INVOICED | PAID
+  invoicesIpc      InvoiceIpc[]
+}
+
+// ==========================================
+// 4. MUA SẮM, KHO & VẬT TƯ CÔNG TRÌNH
+// ==========================================
+
+model MaterialRequest {
+  id             String                @id @default(cuid())
+  mrNo           String                @unique
+  projectId      String
+  project        Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  requestedBy    String
+  neededDate     DateTime?
+  requestType    String                @default("ISSUE_FROM_STOCK") // ISSUE_FROM_STOCK | PURCHASE
+  status         String                @default("DRAFT") // DRAFT | PENDING_APPROVAL | APPROVED | FULFILLED
+  overBoqFlag    Boolean               @default(false)
+  lines          MaterialRequestLine[]
+  purchaseOrders PurchaseOrder[]
+  createdAt      DateTime              @default(now())
+}
+
+model MaterialRequestLine {
+  id                   String          @id @default(cuid())
+  mrId                 String
+  mr                   MaterialRequest @relation(fields: [mrId], references: [id], onDelete: Cascade)
+  itemId               String
+  item                 Item            @relation(fields: [itemId], references: [id])
+  zoneId               String?
+  zone                 IrrigationZone? @relation(fields: [zoneId], references: [id])
+  requestedQty         Float
+  uom                  String
+  baseQty              Float
+  boqAllowedBaseQty    Float           @default(0)
+  alreadyIssuedBaseQty Float           @default(0)
+}
+
+model PurchaseOrder {
+  id                   String              @id @default(cuid())
+  poNo                 String              @unique
+  supplierId           String
+  supplier             Supplier            @relation(fields: [supplierId], references: [id])
+  projectId            String?
+  project              Project?            @relation(fields: [projectId], references: [id])
+  materialRequestId    String?
+  materialRequest      MaterialRequest?    @relation(fields: [materialRequestId], references: [id])
+  status               String              @default("DRAFT") // DRAFT | SENT | PARTIAL_RECEIVED | RECEIVED | CLOSED
+  expectedDeliveryDate DateTime?
+  totalAmount          Float               @default(0)
+  lines                PurchaseOrderLine[]
+  invoices             PurchaseInvoice[]
+  createdAt            DateTime            @default(now())
+}
+
+model PurchaseOrderLine {
+  id              String        @id @default(cuid())
+  poId            String
+  po              PurchaseOrder @relation(fields: [poId], references: [id], onDelete: Cascade)
+  itemId          String
+  item            Item          @relation(fields: [itemId], references: [id])
+  qty             Float
+  uom             String
+  baseQty         Float
+  unitPrice       Float
+  receivedBaseQty Float         @default(0)
+}
+
+model StockBalance {
+  id              String    @id @default(cuid())
+  warehouseId     String
+  warehouse       Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  itemId          String
+  item            Item      @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  projectId       String?
+  project         Project?  @relation(fields: [projectId], references: [id])
+  onHandBaseQty   Float     @default(0)
+  reservedBaseQty Float     @default(0)
+
+  @@unique([warehouseId, itemId, projectId])
+}
+
+model StockMovement {
+  id              String              @id @default(cuid())
+  docNo           String              @unique
+  movementType    String              // GRN_PO | ISSUE_PROJECT | RETURN_PROJECT | TRANSFER | ADJUSTMENT
+  fromWarehouseId String?
+  fromWarehouse   Warehouse?          @relation("FromWarehouse", fields: [fromWarehouseId], references: [id])
+  toWarehouseId   String?
+  toWarehouse     Warehouse?          @relation("ToWarehouse", fields: [toWarehouseId], references: [id])
+  projectId       String?
+  project         Project?            @relation(fields: [projectId], references: [id])
+  referenceDocNo  String?
+  status          String              @default("POSTED") // DRAFT | POSTED
+  overBoqApprovedBy String?
+  createdBy       String
+  postedAt        DateTime            @default(now())
+  notes           String?
+  lines           StockMovementLine[]
+}
+
+model StockMovementLine {
+  id                String        @id @default(cuid())
+  movementId        String
+  movement          StockMovement @relation(fields: [movementId], references: [id], onDelete: Cascade)
+  itemId            String
+  item              Item          @relation(fields: [itemId], references: [id])
+  inputQty          Float
+  inputUom          String
+  baseQty           Float
+  unitCostAtPosting Float
+  totalCost         Float
+}
+
+// ==========================================
+// 5. THI CÔNG, CÔNG TÁC NGÀY, NHÂN CÔNG & QA/QC
+// ==========================================
+
+model WorkItemCatalog {
+  id               String         @id @default(cuid())
+  code             String         @unique
+  name             String
+  uom              String         // m | điểm | cụm | bộ
+  defaultPieceRate Float          @default(0)
+  normManHours     Float          @default(0)
+  dailyWorkLogs    DailyWorkLog[]
+}
+
+model ProjectTask {
+  id            String          @id @default(cuid())
+  projectId     String
+  project       Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  parentTaskId  String?
+  parentTask    ProjectTask?    @relation("TaskTree", fields: [parentTaskId], references: [id])
+  childTasks    ProjectTask[]   @relation("TaskTree")
+  zoneId        String?
+  zone          IrrigationZone? @relation(fields: [zoneId], references: [id])
+  phaseCode     String          // P1_PREP | P2_MAIN_PUMP | P3_LATERAL_VALVE | P4_PRESSURE_TEST | P5_EMITTER_CTRL | P6_COMMISSION
+  title         String
+  targetQty     Float           @default(0)
+  completedQty  Float           @default(0)
+  uom           String          @default("m")
+  plannedStart  DateTime?
+  plannedEnd    DateTime?
+  progressPct   Float           @default(0)
+  status        String          @default("NOT_STARTED") // NOT_STARTED | IN_PROGRESS | DONE
+  dailyWorkLogs DailyWorkLog[]
+}
+
+model DailySiteReport {
+  id                 String           @id @default(cuid())
+  reportNo           String           @unique
+  projectId          String
+  project            Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  reportDate         DateTime
+  weatherAm          String           @default("SUNNY") // SUNNY | CLOUDY | RAIN
+  weatherPm          String           @default("SUNNY")
+  totalWorkers       Int              @default(0)
+  equipmentUsageJson String?
+  issuesBlockers     String?
+  photosJson         String?
+  status             String           @default("APPROVED") // DRAFT | SUBMITTED | APPROVED
+  approvedBy         String?
+  approvedAt         DateTime?
+  createdBy          String
+  workLogs           DailyWorkLog[]
+  timesheets         LaborTimesheet[]
+  expenses           ProjectExpense[]
+  createdAt          DateTime         @default(now())
+}
+
+model DailyWorkLog {
+  id              String           @id @default(cuid())
+  dsrId           String
+  dsr             DailySiteReport  @relation(fields: [dsrId], references: [id], onDelete: Cascade)
+  projectId       String
+  project         Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  taskId          String?
+  task            ProjectTask?     @relation(fields: [taskId], references: [id])
+  zoneId          String?
+  zone            IrrigationZone?  @relation(fields: [zoneId], references: [id])
+  workItemId      String?
+  workItem        WorkItemCatalog? @relation(fields: [workItemId], references: [id])
+  subcontractorId String?
+  subcontractor   Subcontractor?   @relation(fields: [subcontractorId], references: [id])
+  workTitle       String
+  qtyDoneToday    Float
+  uom             String
+  workStatus      String           @default("IN_PROGRESS") // IN_PROGRESS | READY_FOR_WIR | BLOCKED
+  notes           String?
+}
+
+model Worker {
+  id                   String                   @id @default(cuid())
+  code                 String                   @unique
+  fullName             String
+  workerType           String                   @default("INTERNAL_TECH") // INTERNAL_TECH | DAILY_CASUAL
+  skillLevel           String                   @default("WORKER") // LEAD | WORKER | HELPER
+  phone                String?
+  dailyWageRate        Float                    @default(0)
+  monthlyBaseSalary    Float                    @default(0)
+  defaultSiteAllowance Float                    @default(0)
+  isActive             Boolean                  @default(true)
+  timesheets           LaborTimesheet[]
+  settlements          LaborAdvanceSettlement[]
+}
+
+model LaborTimesheet {
+  id                  String                    @id @default(cuid())
+  dsrId               String?
+  dsr                 DailySiteReport?          @relation(fields: [dsrId], references: [id])
+  projectId           String
+  project             Project                   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  workerId            String
+  worker              Worker                    @relation(fields: [workerId], references: [id])
+  workDate            DateTime
+  shift               String                    @default("FULL_DAY") // FULL_DAY | MORNING | AFTERNOON
+  workUnits           Float                     @default(1.0) // 1.0 | 0.5
+  overtimeHours       Float                     @default(0)
+  siteAllowanceAmount Float                     @default(0)
+  computedLaborCost   Float                     @default(0)
+  settlementId        String?
+  settlement          LaborAdvanceSettlement? @relation(fields: [settlementId], references: [id])
+  assignedWorkNote    String?
+  approvedBy          String?
+}
+
+model LaborAdvanceSettlement {
+  id                    String           @id @default(cuid())
+  docNo                 String           @unique
+  projectId             String
+  project               Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  workerId              String
+  worker                Worker           @relation(fields: [workerId], references: [id])
+  txType                String           // ADVANCE | WEEKLY_PAYOUT | MONTHLY_ALLOCATION | ALLOWANCE_CLAIM
+  grossAmount           Float            @default(0)
+  deductedAdvanceAmount Float            @default(0)
+  netPayableAmount      Float            @default(0)
+  periodFrom            DateTime?
+  periodTo              DateTime?
+  paymentId             String?
+  status                String           @default("APPROVED") // DRAFT | APPROVED | PAID
+  paidAt                DateTime?
+  timesheets            LaborTimesheet[]
+}
+
+model Subcontractor {
+  id            String             @id @default(cuid())
+  code          String             @unique
+  name          String
+  specialty     String             // EXCAVATION | PIPING | ELECTRICAL_PUMP
+  phone         String?
+  bankAccount   String?
+  orders        SubcontractOrder[]
+  dailyWorkLogs DailyWorkLog[]
+}
+
+model SubcontractOrder {
+  id               String                @id @default(cuid())
+  orderNo          String                @unique
+  projectId        String
+  project          Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  subcontractorId  String
+  subcontractor    Subcontractor         @relation(fields: [subcontractorId], references: [id])
+  scopeDescription String
+  pricingMode      String                @default("UNIT_RATE") // UNIT_RATE | LUMP_SUM
+  contractAmount   Float                 @default(0)
+  status           String                @default("ACTIVE")
+  progressRecords  SubcontractProgress[]
+}
+
+model SubcontractProgress {
+  id                   String           @id @default(cuid())
+  subcontractOrderId   String
+  subcontractOrder     SubcontractOrder @relation(fields: [subcontractOrderId], references: [id], onDelete: Cascade)
+  periodNo             Int
+  linkedWorkLogsQty    Float            @default(0)
+  workDonePct          Float            @default(0)
+  certifiedAmount      Float            @default(0)
+  retentionHeldAmount  Float            @default(0)
+  netPayableAmount     Float            @default(0)
+  paymentId            String?
+  approvedBy           String?
+  createdAt            DateTime         @default(now())
+}
+
+model QaqcForm {
+  id                 String          @id @default(cuid())
+  formNo             String          @unique
+  projectId          String
+  project            Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  zoneId             String?
+  zone               IrrigationZone? @relation(fields: [zoneId], references: [id])
+  formType           String          // SUBMITTAL | MIR | WIR | PRESSURE_TEST | COMMISSIONING | HANDOVER
+  title              String
+  status             String          @default("DRAFT") // DRAFT | SUBMITTED | APPROVED | REJECTED_REWORK
+  formPayloadJson    String?
+  signedByClientName String?
+  signedAt           DateTime?
+  createdAt          DateTime        @default(now())
+}
+
+// ==========================================
+// 6. TÀI CHÍNH, CÔNG NỢ & BẢO HÀNH O&M
+// ==========================================
+
+model InvoiceIpc {
+  id                    String            @id @default(cuid())
+  ipcNo                 String            @unique
+  projectId             String
+  project               Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  contractId            String
+  contract              Contract          @relation(fields: [contractId], references: [id])
+  milestoneId           String?
+  milestone             PaymentMilestone? @relation(fields: [milestoneId], references: [id])
+  grossAmount           Float
+  retentionDeducted     Float             @default(0)
+  previousBilledAmount  Float             @default(0)
+  netPayableAmount      Float
+  status                String            @default("INVOICED") // DRAFT | SUBMITTED | INVOICED | PARTIAL_PAID | PAID
+  dueDate               DateTime?
+  createdAt             DateTime          @default(now())
+}
+
+model Payment {
+  id             String   @id @default(cuid())
+  paymentNo      String   @unique
+  direction      String   // INBOUND_AR | OUTBOUND_AP
+  projectId      String
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  targetType     String   // CUSTOMER | SUPPLIER | SUBCONTRACTOR | WORKER | EXPENSE_CLAIM
+  targetName     String
+  referenceDocNo String?
+  amount         Float
+  paymentMethod  String   @default("BANK_TRANSFER") // BANK_TRANSFER | CASH
+  paymentDate    DateTime @default(now())
+  notes          String?
+}
+
+model ProjectExpense {
+  id                String           @id @default(cuid())
+  expenseNo         String           @unique
+  projectId         String
+  project           Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  dsrId             String?
+  dsr               DailySiteReport? @relation(fields: [dsrId], references: [id])
+  submittedBy       String
+  expenseCategory   String           // EQUIPMENT_RENTAL | FUEL | TRAVEL | ACCOMMODATION | LOCAL_PURCHASE | SITE_MISC
+  description       String
+  amount            Float
+  expenseDate       DateTime         @default(now())
+  status            String           @default("APPROVED") // SUBMITTED | APPROVED | PAID
+  paymentId         String?
+  approvedBy        String?
+  expenseClaim      ExpenseClaim?
+}
+
+model WarrantyRecord {
+  id                   String          @id @default(cuid())
+  projectId            String
+  project              Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  contractId           String
+  contract             Contract        @relation(fields: [contractId], references: [id])
+  startDate            DateTime
+  endDate              DateTime
+  maintenanceFrequency String          @default("QUARTERLY") // NONE | MONTHLY | QUARTERLY
+  nextPmDate           DateTime?
+  tickets              ServiceTicket[]
+}
+
+model ServiceTicket {
+  id               String          @id @default(cuid())
+  ticketNo         String          @unique
+  warrantyRecordId String?
+  warrantyRecord   WarrantyRecord? @relation(fields: [warrantyRecordId], references: [id])
+  projectId        String
+  project          Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  ticketType       String          // WARRANTY_FIX | SCHEDULED_PM | PAID_SERVICE
+  issueDescription String
+  assignedTo       String?
+  scheduledDate    DateTime?
+  resolvedAt       DateTime?
+  partsUsedCost    Float           @default(0)
+  chargeAmount     Float           @default(0)
+  status           String          @default("OPEN") // OPEN | IN_PROGRESS | RESOLVED
+}
+
+// ==========================================
+// 9. CỘNG TÁC: PHÂN CÔNG, BÌNH LUẬN, LƯU BỘ LỌC & AUDIT LOG
+// ==========================================
+
+model ProjectMember {
+  id            String   @id @default(cuid())
+  projectId     String
+  project       Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roleInProject String   @default("MEMBER") // PM | DESIGN | SUPERVISOR | ACCOUNTANT | WAREHOUSE | SALES | MEMBER
+  note          String?
+  addedBy       String?
+  createdAt     DateTime @default(now())
+
+  @@unique([projectId, userId])
+  @@index([userId])
+}
+
+model Comment {
+  id        String   @id @default(cuid())
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  authorId  String
+  author    User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  body      String
+  createdAt DateTime @default(now())
+
+  @@index([projectId, createdAt])
+}
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  actorId      String?
+  actor        User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  actorName    String
+  actorRole    String?
+  action       String   // VD: PROJECT_CREATED | ADVANCE_APPROVED | STOCK_ISSUE_PROJECT ...
+  entityType   String   // PROJECT | STOCK_MOVEMENT | EXPENSE_CLAIM | ...
+  entityId     String?
+  projectId    String?
+  summary      String
+  metadataJson String?
+  createdAt    DateTime @default(now())
+
+  @@index([projectId, createdAt])
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+}
+
+model SavedView {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  module     String   // PROJECTS | WAREHOUSE | WALLET ...
+  name       String
+  isShared   Boolean  @default(false)
+  configJson String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([userId, module, name])
+  @@index([module])
+}
+
+model IdempotencyKey {
+  key       String   @id
+  userId    String
+  scope     String   // EXPENSE_CLAIM | DSR | ...
+  createdAt DateTime @default(now())
+
+  @@index([userId, scope])
+}
+
+model PayrollLock {
+  id       String   @id @default(cuid())
+  period   String   @unique // YYYY-MM
+  lockedBy String
+  lockedAt DateTime @default(now())
+  note     String?
+}
+
+model PurchaseInvoice {
+  id         String            @id @default(cuid())
+  invoiceNo  String            @unique
+  supplierId String
+  supplier   Supplier          @relation(fields: [supplierId], references: [id])
+  poId       String?
+  po         PurchaseOrder?    @relation(fields: [poId], references: [id])
+  projectId  String?
+  project    Project?          @relation(fields: [projectId], references: [id])
+  amount     Float
+  paidAmount Float             @default(0)
+  dueDate    DateTime?
+  status     String            @default("UNPAID") // UNPAID | PARTIAL_PAID | PAID
+  notes      String?
+  createdBy  String
+  createdAt  DateTime          @default(now())
+  payments   SupplierPayment[]
+}
+
+model SupplierPayment {
+  id        String          @id @default(cuid())
+  paymentNo String          @unique
+  invoiceId String
+  invoice   PurchaseInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  amount    Float
+  paidAt    DateTime        @default(now())
+  note      String?
+  createdBy String
+}

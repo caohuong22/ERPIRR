@@ -1,0 +1,229 @@
+"use client";
+
+import { SmartGrid, type SmartGridColumn } from "@/components/smart-grid";
+import { StatusBadge } from "@/components/status-badge";
+
+export const QAQC_TYPE_LABELS: Record<string, string> = {
+  SUBMITTAL: "Submittal vật tư",
+  MIR: "MIR — Kiểm tra vật tư",
+  WIR: "WIR — Nghiệm thu lắp đặt",
+  PRESSURE_TEST: "Thử áp đường ống",
+  COMMISSIONING: "Chạy thử / Commissioning",
+  HANDOVER: "Biên bản bàn giao",
+};
+
+export const QAQC_PAYLOAD_LABELS: Record<string, string> = {
+  testPressureBar: "Áp suất thử (bar)",
+  durationMinutes: "Thời gian thử (phút)",
+  result: "Kết quả",
+  measuredFlowM3h: "Lưu lượng đo (m³/h)",
+  controllerProgram: "Chương trình bộ điều khiển",
+  coverageCheck: "Kiểm tra độ phủ",
+};
+
+export interface QaqcGridRow {
+  id: string;
+  formNo: string;
+  formType: string;
+  title: string;
+  projectCode: string;
+  projectName: string;
+  zoneCode: string | null;
+  status: string;
+  createdAt: string;
+  signedByClientName: string | null;
+  signedAt: string | null;
+  payloadEntries: { key: string; label: string; value: string }[];
+}
+
+function formatDateVN(iso: string | null): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return new Intl.DateTimeFormat("vi-VN", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    timeZone: "Asia/Ho_Chi_Minh",
+  }).format(d);
+}
+
+export function QaqcFormsGrid({ rows }: { rows: QaqcGridRow[] }) {
+  const typeOptions = Array.from(new Set(rows.map((r) => r.formType))).map((type) => ({
+    value: type,
+    label: QAQC_TYPE_LABELS[type] ?? type,
+  }));
+  const statusOptions = Array.from(new Set(rows.map((r) => r.status))).map((status) => ({
+    value: status,
+    label: status,
+  }));
+  const projectOptions = Array.from(new Set(rows.map((r) => r.projectCode)))
+    .sort()
+    .map((code) => ({ value: code, label: code }));
+
+  const columns: SmartGridColumn<QaqcGridRow>[] = [
+    {
+      id: "formNo",
+      header: "Số biên bản",
+      value: (r) => r.formNo,
+      cell: (r) => (
+        <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-[11px] font-bold text-white">
+          {r.formNo}
+        </span>
+      ),
+    },
+    {
+      id: "formType",
+      header: "Loại biểu mẫu",
+      value: (r) => r.formType,
+      groupable: true,
+      cell: (r) => (
+        <span className="text-xs font-semibold text-emerald-700">
+          {QAQC_TYPE_LABELS[r.formType] ?? r.formType}
+        </span>
+      ),
+      exportHeader: "Loại biểu mẫu",
+      exportValue: (r) => QAQC_TYPE_LABELS[r.formType] ?? r.formType,
+    },
+    {
+      id: "title",
+      header: "Tiêu đề",
+      value: (r) => r.title,
+      cell: (r) => (
+        <span className="block min-w-[220px] max-w-[360px] truncate text-xs font-medium text-slate-800" title={r.title}>
+          {r.title}
+        </span>
+      ),
+    },
+    {
+      id: "projectCode",
+      header: "Dự án",
+      value: (r) => r.projectCode,
+      groupable: true,
+      cell: (r) => (
+        <div className="max-w-[170px]">
+          <p className="font-mono text-[11px] font-bold text-slate-700">{r.projectCode}</p>
+          <p className="truncate text-[11px] text-slate-500">{r.projectName}</p>
+        </div>
+      ),
+    },
+    {
+      id: "zoneCode",
+      header: "Zone",
+      value: (r) => r.zoneCode ?? "",
+      cell: (r) => <span className="text-xs text-slate-600">{r.zoneCode ?? "—"}</span>,
+    },
+    {
+      id: "createdAt",
+      header: "Ngày lập",
+      value: (r) => r.createdAt,
+      cell: (r) => <span className="text-xs text-slate-600">{formatDateVN(r.createdAt)}</span>,
+      exportHeader: "Ngày lập",
+      exportValue: (r) => formatDateVN(r.createdAt),
+    },
+    {
+      id: "status",
+      header: "Trạng thái",
+      value: (r) => r.status,
+      groupable: true,
+      cell: (r) => <StatusBadge value={r.status} />,
+    },
+    {
+      id: "signed",
+      header: "Khách ký duyệt",
+      value: (r) => r.signedByClientName ?? "",
+      cell: (r) =>
+        r.signedByClientName ? (
+          <span className="text-xs text-emerald-700">{r.signedByClientName}</span>
+        ) : (
+          <span className="text-[11px] text-slate-400">Chưa ký</span>
+        ),
+      exportHeader: "Khách ký duyệt",
+    },
+  ];
+
+  return (
+    <SmartGrid
+      rows={rows}
+      columns={columns}
+      getRowId={(r) => r.id}
+      searchText={(r) =>
+        `${r.formNo} ${r.title} ${r.projectCode} ${r.projectName} ${r.zoneCode ?? ""} ${
+          QAQC_TYPE_LABELS[r.formType] ?? r.formType
+        } ${r.signedByClientName ?? ""}`
+      }
+      searchPlaceholder="Tìm không dấu: số biên bản, tiêu đề, dự án, zone..."
+      filters={[
+        { id: "project", label: "Tất cả dự án", options: projectOptions, value: (r) => r.projectCode },
+        { id: "type", label: "Tất cả loại mẫu", options: typeOptions, value: (r) => r.formType },
+        { id: "status", label: "Tất cả trạng thái", options: statusOptions, value: (r) => r.status },
+      ]}
+      groups={[
+        { id: "formType", label: "Loại biểu mẫu", format: (v) => QAQC_TYPE_LABELS[v] ?? v },
+        { id: "status", label: "Trạng thái" },
+        { id: "projectCode", label: "Dự án" },
+      ]}
+      exportFileName="ERPIRR-QAQC"
+      viewModule="QAQC"
+      emptyText="Chưa có biên bản QA/QC phù hợp."
+      footerSummary={(filtered) => (
+        <span>
+          {filtered.length} biên bản · Đã duyệt: {filtered.filter((r) => r.status === "APPROVED").length} · Chờ duyệt:{" "}
+          {filtered.filter((r) => r.status === "SUBMITTED").length}
+        </span>
+      )}
+      renderDrawerTitle={(r) => (
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-[11px] font-bold text-white">
+              {r.formNo}
+            </span>
+            <span className="text-[11px] font-semibold text-emerald-700">
+              {QAQC_TYPE_LABELS[r.formType] ?? r.formType}
+            </span>
+            <StatusBadge value={r.status} />
+          </div>
+          <h2 className="mt-1.5 text-base font-bold text-slate-900">{r.title}</h2>
+          <p className="text-xs text-slate-500">
+            {r.projectCode} — {r.projectName}
+            {r.zoneCode ? ` · Zone ${r.zoneCode}` : ""}
+          </p>
+        </div>
+      )}
+      renderDrawer={(r) => (
+        <div className="space-y-4 text-xs">
+          <dl className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+            <div>
+              <dt className="text-slate-500">Ngày lập</dt>
+              <dd className="font-medium text-slate-800">{formatDateVN(r.createdAt)}</dd>
+            </div>
+            <div>
+              <dt className="text-slate-500">Khách ký duyệt</dt>
+              <dd className="font-medium text-slate-800">
+                {r.signedByClientName ? `${r.signedByClientName} (${formatDateVN(r.signedAt)})` : "Chưa ký"}
+              </dd>
+            </div>
+          </dl>
+          {r.payloadEntries.length > 0 ? (
+            <div className="overflow-hidden rounded-xl border border-slate-200">
+              <table className="w-full text-xs">
+                <tbody>
+                  {r.payloadEntries.map((entry) => (
+                    <tr key={entry.key} className="border-b border-slate-100 last:border-b-0">
+                      <td className="w-1/2 bg-slate-50/60 px-3 py-2 text-slate-500">{entry.label}</td>
+                      <td className="px-3 py-2 font-semibold text-slate-800">{entry.value}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="rounded-xl border border-dashed border-slate-200 p-4 text-slate-500">
+              Biểu mẫu này không có thông số kỹ thuật kèm theo.
+            </p>
+          )}
+        </div>
+      )}
+    />
+  );
+}

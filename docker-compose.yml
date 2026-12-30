@@ -1,0 +1,18 @@
+services:
+  app:
+    build: .
+    ports:
+      - "3003:3000"
+    environment:
+      DATABASE_URL: "file:./dev.db"
+      SESSION_SECRET: "doi-secret-nay-truoc-khi-dung-that-2026"
+      SESSION_COOKIE_SECURE: "false"
+      UPLOAD_DIR: "/app/storage/uploads"
+    volumes:
+      - erpirr_db:/app/prisma
+      - erpirr_uploads:/app/storage/uploads
+    restart: unless-stopped
+
+volumes:
+  erpirr_db:
+  erpirr_uploads:

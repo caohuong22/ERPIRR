@@ -1,0 +1,371 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { ACCESS_DENIED_MESSAGE, requireRole } from "@/lib/auth";
+import { prisma } from "@/lib/db";
+import { nextDocNo } from "@/lib/doc-number";
+
+function revalidateAllWorkforcePaths() {
+  revalidatePath("/");
+  revalidatePath("/workforce");
+  revalidatePath("/site-work");
+}
+
+const workerSchema = z.object({
+  fullName: z.string().min(2, "Nhập họ tên nhân công"),
+  workerType: z.enum(["INTERNAL_TECH", "DAILY_CASUAL"]),
+  skillLevel: z.enum(["LEAD", "WORKER", "HELPER"]),
+  phone: z.string().optional(),
+  monthlyBaseSalary: z.coerce.number().min(0).default(0),
+  dailyWageRate: z.coerce.number().min(0).default(0),
+  defaultSiteAllowance: z.coerce.number().min(0).default(0),
+});
+
+export async function createWorkerAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "PM_SITE"]);
+  if (!user) {
+    return { ok: false, error: ACCESS_DENIED_MESSAGE };
+  }
+
+  const parsed = workerSchema.safeParse({
+    fullName: formData.get("fullName"),
+    workerType: formData.get("workerType"),
+    skillLevel: formData.get("skillLevel"),
+    phone: formData.get("phone") || undefined,
+    monthlyBaseSalary: formData.get("monthlyBaseSalary"),
+    dailyWageRate: formData.get("dailyWageRate"),
+    defaultSiteAllowance: formData.get("defaultSiteAllowance"),
+  });
+
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Dữ liệu nhân công không hợp lệ" };
+  }
+
+  const d = parsed.data;
+  const prefix = d.workerType === "INTERNAL_TECH" ? "NV" : "CN";
+  const code = await nextDocNo(prisma, prefix, {
+    includeYear: false,
+    padStart: 2,
+  });
+
+  await prisma.worker.create({
+    data: {
+      code,
+      fullName: d.fullName.trim(),
+      workerType: d.workerType,
+      skillLevel: d.skillLevel,
+      phone: d.phone || null,
+      monthlyBaseSalary: d.workerType === "INTERNAL_TECH" ? d.monthlyBaseSalary : 0,
+      dailyWageRate: d.workerType === "DAILY_CASUAL" ? d.dailyWageRate : 0,
+      defaultSiteAllowance: d.defaultSiteAllowance,
+      isActive: true,
+    },
+  });
+
+  revalidateAllWorkforcePaths();
+  return { ok: true };
+}
+
+export async function toggleWorkerActiveAction(formData: FormData): Promise<void> {
+  const user = await requireRole(["DIRECTOR", "PM_SITE"]);
+  if (!user) return;
+
+  const workerId = String(formData.get("workerId") ?? "");
+  const nextActive = formData.get("nextActive") === "true";
+  if (!workerId) return;
+
+  await prisma.worker.update({
+    where: { id: workerId },
+    data: { isActive: nextActive },
+  });
+
+  revalidateAllWorkforcePaths();
+}
+
+const settlementSchema = z.object({
+  projectId: z.string().min(1),
+  workerId: z.string().min(1),
+  txType: z.enum(["ADVANCE", "WEEKLY_PAYOUT", "MONTHLY_ALLOCATION", "ALLOWANCE_CLAIM"]),
+  grossAmount: z.coerce.number().positive("Số tiền phải > 0"),
+  deductedAdvanceAmount: z.coerce.number().min(0).default(0),
+});
+
+export async function createLaborSettlementAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "ACCOUNTING"]);
+  if (!user) {
+    return { ok: false, error: ACCESS_DENIED_MESSAGE };
+  }
+
+  const parsed = settlementSchema.safeParse({
+    projectId: formData.get("projectId"),
+    workerId: formData.get("workerId"),
+    txType: formData.get("txType"),
+    grossAmount: formData.get("grossAmount"),
+    deductedAdvanceAmount: formData.get("deductedAdvanceAmount"),
+  });
+
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Dữ liệu phiếu chi lương không hợp lệ" };
+  }
+
+  const d = parsed.data;
+  const worker = await prisma.worker.findUnique({ where: { id: d.workerId } });
+  if (!worker) return { ok: false, error: "Không tìm thấy nhân sự" };
+
+  const netPayable = Math.max(0, d.grossAmount - d.deductedAdvanceAmount);
+  const prefix = d.txType === "ADVANCE" ? "TU" : "CL";
+
+  await prisma.$transaction(async (tx) => {
+    const docNo = await nextDocNo(tx, prefix);
+    const paymentNo = await nextDocNo(tx, "PC");
+    const payment = await tx.payment.create({
+      data: {
+        paymentNo,
+        direction: "OUTBOUND_AP",
+        projectId: d.projectId,
+        targetType: "WORKER",
+        targetName: worker.fullName,
+        referenceDocNo: docNo,
+        amount: netPayable,
+        paymentDate: new Date(),
+        notes: `${d.txType === "ADVANCE" ? "Tạm ứng" : "Chi trả công/phụ cấp"} cho ${worker.fullName}`,
+      },
+    });
+
+    await tx.laborAdvanceSettlement.create({
+      data: {
+        docNo,
+        projectId: d.projectId,
+        workerId: d.workerId,
+        txType: d.txType,
+        grossAmount: d.grossAmount,
+        deductedAdvanceAmount: d.deductedAdvanceAmount,
+        netPayableAmount: netPayable,
+        paymentId: payment.id,
+        status: "PAID",
+        paidAt: new Date(),
+      },
+    });
+  });
+
+  revalidateAllWorkforcePaths();
+  revalidatePath(`/projects/${d.projectId}`);
+  return { ok: true };
+}
+
+const subcontractorSchema = z.object({
+  name: z.string().min(2, "Nhập tên đội thi công / thầu phụ"),
+  specialty: z.enum(["EXCAVATION", "PIPING", "ELECTRICAL_PUMP"]),
+  phone: z.string().optional(),
+  bankAccount: z.string().optional(),
+});
+
+export async function createSubcontractorAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "PM_SITE"]);
+  if (!user) {
+    return { ok: false, error: ACCESS_DENIED_MESSAGE };
+  }
+
+  const parsed = subcontractorSchema.safeParse({
+    name: formData.get("name"),
+    specialty: formData.get("specialty"),
+    phone: formData.get("phone") || undefined,
+    bankAccount: formData.get("bankAccount") || undefined,
+  });
+
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Dữ liệu đội thi công không hợp lệ" };
+  }
+
+  const d = parsed.data;
+  const code = await nextDocNo(prisma, "TP", {
+    includeYear: false,
+    padStart: 2,
+  });
+  await prisma.subcontractor.create({
+    data: {
+      code,
+      name: d.name.trim(),
+      specialty: d.specialty,
+      phone: d.phone || null,
+      bankAccount: d.bankAccount || null,
+    },
+  });
+
+  revalidateAllWorkforcePaths();
+  return { ok: true };
+}
+
+const workItemSchema = z.object({
+  code: z.string().min(2, "Nhập mã công tác"),
+  name: z.string().min(2, "Nhập tên công tác"),
+  uom: z.string().min(1),
+  defaultPieceRate: z.coerce.number().min(0).default(0),
+});
+
+export async function createWorkItemCatalogAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "DESIGN", "PM_SITE"]);
+  if (!user) {
+    return { ok: false, error: ACCESS_DENIED_MESSAGE };
+  }
+
+  const parsed = workItemSchema.safeParse({
+    code: formData.get("code"),
+    name: formData.get("name"),
+    uom: formData.get("uom"),
+    defaultPieceRate: formData.get("defaultPieceRate"),
+  });
+
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Dữ liệu công tác không hợp lệ" };
+  }
+
+  const d = parsed.data;
+  try {
+    await prisma.workItemCatalog.create({
+      data: {
+        code: d.code.trim().toUpperCase(),
+        name: d.name.trim(),
+        uom: d.uom,
+        defaultPieceRate: d.defaultPieceRate,
+      },
+    });
+  } catch {
+    return { ok: false, error: "Mã công tác đã tồn tại" };
+  }
+
+  revalidateAllWorkforcePaths();
+  return { ok: true };
+}
+
+const customerSchema = z.object({
+  name: z.string().min(2, "Nhập tên khách hàng / chủ đầu tư"),
+  customerType: z.enum(["INDIVIDUAL", "CONTRACTOR", "FARM", "DEALER"]),
+  phone: z.string().optional(),
+  billingAddress: z.string().optional(),
+});
+
+export async function createCustomerAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "SALES"]);
+  if (!user) {
+    return { ok: false, error: ACCESS_DENIED_MESSAGE };
+  }
+
+  const parsed = customerSchema.safeParse({
+    name: formData.get("name"),
+    customerType: formData.get("customerType"),
+    phone: formData.get("phone") || undefined,
+    billingAddress: formData.get("billingAddress") || undefined,
+  });
+
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Dữ liệu khách hàng không hợp lệ" };
+  }
+
+  const d = parsed.data;
+  const code = await nextDocNo(prisma, "KH", {
+    includeYear: false,
+    padStart: 3,
+  });
+  await prisma.customer.create({
+    data: {
+      code,
+      name: d.name.trim(),
+      customerType: d.customerType,
+      phone: d.phone || null,
+      billingAddress: d.billingAddress || null,
+    },
+  });
+
+  revalidatePath("/");
+  revalidatePath("/projects");
+  return { ok: true };
+}
+
+const itemSchema = z.object({
+  sku: z.string().min(2, "Nhập mã SKU"),
+  name: z.string().min(2, "Nhập tên vật tư"),
+  category: z.string().min(1),
+  brand: z.string().optional(),
+  baseUom: z.string().min(1),
+  standardCost: z.coerce.number().min(0),
+  listPrice: z.coerce.number().min(0),
+  packUomName: z.string().optional(),
+  packFactorToBase: z.coerce.number().optional(),
+  initialStockQty: z.coerce.number().min(0).default(0),
+});
+
+export async function createCatalogItemAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "WAREHOUSE", "DESIGN"]);
+  if (!user) {
+    return { ok: false, error: ACCESS_DENIED_MESSAGE };
+  }
+
+  const parsed = itemSchema.safeParse({
+    sku: formData.get("sku"),
+    name: formData.get("name"),
+    category: formData.get("category"),
+    brand: formData.get("brand") || undefined,
+    baseUom: formData.get("baseUom"),
+    standardCost: formData.get("standardCost"),
+    listPrice: formData.get("listPrice"),
+    packUomName: formData.get("packUomName") || undefined,
+    packFactorToBase: formData.get("packFactorToBase") || undefined,
+    initialStockQty: formData.get("initialStockQty"),
+  });
+
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Dữ liệu vật tư không hợp lệ" };
+  }
+
+  const d = parsed.data;
+  try {
+    await prisma.$transaction(async (tx) => {
+      const item = await tx.item.create({
+        data: {
+          sku: d.sku.trim().toUpperCase(),
+          name: d.name.trim(),
+          itemType: "PRODUCT",
+          category: d.category,
+          brand: d.brand || null,
+          baseUom: d.baseUom,
+          standardCost: d.standardCost,
+          listPrice: d.listPrice,
+        },
+      });
+
+      if (d.packUomName && d.packFactorToBase && d.packFactorToBase > 1) {
+        await tx.itemUomConversion.create({
+          data: {
+            itemId: item.id,
+            uomName: d.packUomName.trim(),
+            factorToBase: d.packFactorToBase,
+            isDefaultPurchase: true,
+          },
+        });
+      }
+
+      if (d.initialStockQty > 0) {
+        const mainWh = await tx.warehouse.findFirst({
+          where: { warehouseType: "MAIN" },
+        });
+        if (mainWh) {
+          await tx.stockBalance.create({
+            data: {
+              warehouseId: mainWh.id,
+              itemId: item.id,
+              onHandBaseQty: d.initialStockQty,
+            },
+          });
+        }
+      }
+    });
+  } catch {
+    return { ok: false, error: "Mã SKU đã tồn tại trong danh mục" };
+  }
+
+  revalidatePath("/warehouse");
+  revalidatePath("/projects");
+  return { ok: true };
+}

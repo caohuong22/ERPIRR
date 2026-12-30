@@ -1,0 +1,805 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { ACCESS_DENIED_MESSAGE, requireRole } from "@/lib/auth";
+import { writeAudit } from "@/lib/audit";
+import { computeProjectBoqAllowance } from "@/lib/boq";
+import { prisma } from "@/lib/db";
+import { nextDocNo } from "@/lib/doc-number";
+import { canAccessProject } from "@/lib/project-access";
+import { isSafeUploadPath } from "@/lib/storage";
+import {
+  calculateLaborDayCost,
+  convertToBaseQty,
+} from "@/lib/domain/irrigation-math";
+
+const createProjectSchema = z.object({
+  name: z.string().min(3, "Tên dự án tối thiểu 3 ký tự"),
+  customerId: z.string().min(1, "Vui lòng chọn khách hàng"),
+  segment: z.enum(["LANDSCAPE", "AGRICULTURE"]),
+  siteAddress: z.string().optional(),
+  provinceCode: z.coerce.number().int().positive("Vui lòng chọn Tỉnh/Thành phố"),
+  communeCode: z.coerce.number().int().positive("Vui lòng chọn Xã/Phường/Đặc khu"),
+  addressDetail: z.string().optional(),
+  lat: z.coerce.number().min(-90).max(90).optional(),
+  lng: z.coerce.number().min(-180).max(180).optional(),
+  siteRadiusM: z.coerce.number().min(0).max(50_000).default(500),
+  totalAreaM2: z.coerce.number().min(0).default(0),
+  pmName: z.string().optional(),
+});
+
+export async function createProjectAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "SALES"]);
+  if (!user) {
+    return { ok: false, error: ACCESS_DENIED_MESSAGE };
+  }
+
+  const parsed = createProjectSchema.safeParse({
+    name: formData.get("name"),
+    customerId: formData.get("customerId"),
+    segment: formData.get("segment"),
+    siteAddress: formData.get("siteAddress"),
+    provinceCode: formData.get("provinceCode"),
+    communeCode: formData.get("communeCode"),
+    addressDetail: formData.get("addressDetail"),
+    lat: formData.get("lat") || undefined,
+    lng: formData.get("lng") || undefined,
+    siteRadiusM: formData.get("siteRadiusM") || undefined,
+    totalAreaM2: formData.get("totalAreaM2"),
+    pmName: formData.get("pmName"),
+  });
+
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Dữ liệu không hợp lệ" };
+  }
+
+  const [province, commune] = await Promise.all([
+    prisma.province.findUnique({ where: { code: parsed.data.provinceCode } }),
+    prisma.commune.findUnique({ where: { code: parsed.data.communeCode } }),
+  ]);
+  if (!province) return { ok: false, error: "Tỉnh/Thành phố không tồn tại" };
+  if (!commune || commune.provinceCode !== province.code) {
+    return { ok: false, error: "Xã/Phường không thuộc Tỉnh/Thành phố đã chọn" };
+  }
+
+  const yy = String(new Date().getFullYear()).slice(-2);
+
+  await prisma.$transaction(async (tx) => {
+    const code = await nextDocNo(tx, `${province.shortCode}-${yy}`, {
+      includeYear: false,
+      padStart: 3,
+      key: `PRJ-${province.shortCode}-${yy}`,
+    });
+
+    const created = await tx.project.create({
+      data: {
+        code,
+        name: parsed.data.name,
+        customerId: parsed.data.customerId,
+        segment: parsed.data.segment,
+        status: "SURVEYING",
+        siteAddress: parsed.data.siteAddress || null,
+        provinceCode: province.code,
+        communeCode: commune.code,
+        addressDetail: parsed.data.addressDetail || null,
+        lat: parsed.data.lat ?? null,
+        lng: parsed.data.lng ?? null,
+        siteRadiusM: parsed.data.siteRadiusM,
+        totalAreaM2: parsed.data.totalAreaM2,
+        pmName: parsed.data.pmName || null,
+      },
+    });
+
+    // Người tạo dự án được phân công mặc định vào ProjectMember
+    await tx.projectMember.create({
+      data: {
+        projectId: created.id,
+        userId: user.id,
+        roleInProject: user.role === "SALES" ? "SALES" : "PM",
+        note: "Người tạo dự án",
+        addedBy: user.name,
+      },
+    });
+
+    await writeAudit(
+      {
+        actor: user,
+        action: "PROJECT_CREATED",
+        entityType: "PROJECT",
+        entityId: created.id,
+        projectId: created.id,
+        summary: `${user.name} tạo dự án ${code} — ${created.name} (${province.name})`,
+        metadata: {
+          code,
+          segment: created.segment,
+          province: province.name,
+          commune: commune.name,
+        },
+      },
+      tx
+    );
+  });
+
+  revalidatePath("/");
+  revalidatePath("/projects");
+  return { ok: true };
+}
+
+const workLogInputSchema = z.object({
+  taskId: z.string().optional(),
+  zoneId: z.string().optional(),
+  workItemId: z.string().optional(),
+  workTitle: z.string().trim().min(2, "Nhập nội dung công tác"),
+  qtyDoneToday: z.coerce.number().positive("Khối lượng phải > 0"),
+  uom: z.string().min(1),
+  workStatus: z.enum(["IN_PROGRESS", "READY_FOR_WIR", "BLOCKED"]),
+  notes: z.string().optional(),
+});
+
+const workerLineSchema = z.object({
+  workerId: z.string().min(1, "Chọn nhân công"),
+  shift: z.enum(["FULL_DAY", "MORNING", "AFTERNOON"]),
+  workUnits: z.coerce.number().min(0.5).max(1),
+  overtimeHours: z.coerce.number().min(0).max(12).default(0),
+  siteAllowanceAmount: z.coerce.number().min(0).default(0),
+  note: z.string().optional(),
+});
+
+const createDsrSchema = z.object({
+  projectId: z.string().min(1),
+  reportDate: z.string().min(1),
+  weatherAm: z.enum(["SUNNY", "CLOUDY", "RAIN"]),
+  weatherPm: z.enum(["SUNNY", "CLOUDY", "RAIN"]),
+  workLogsJson: z.string().min(2, "Thêm ít nhất 1 dòng công tác"),
+  workersJson: z.string().min(2, "Thêm ít nhất 1 dòng chấm công"),
+  expenseCategory: z.string().optional(),
+  expenseAmount: z.coerce.number().min(0).default(0),
+  expenseDescription: z.string().optional(),
+  issuesBlockers: z.string().optional(),
+  idempotencyKey: z.string().max(120).optional(),
+  photosJson: z.string().optional(),
+});
+
+function parseJsonArray(raw: string): unknown[] | null {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function createDailySiteReportAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "PM_SITE"]);
+  if (!user) {
+    return { ok: false, error: ACCESS_DENIED_MESSAGE };
+  }
+
+  const parsed = createDsrSchema.safeParse({
+    projectId: formData.get("projectId"),
+    reportDate: formData.get("reportDate"),
+    weatherAm: formData.get("weatherAm"),
+    weatherPm: formData.get("weatherPm"),
+    workLogsJson: formData.get("workLogsJson"),
+    workersJson: formData.get("workersJson"),
+    expenseCategory: formData.get("expenseCategory") || undefined,
+    expenseAmount: formData.get("expenseAmount") || 0,
+    expenseDescription: formData.get("expenseDescription") || undefined,
+    issuesBlockers: formData.get("issuesBlockers") || undefined,
+    idempotencyKey: formData.get("idempotencyKey") || undefined,
+    photosJson: formData.get("photosJson") || undefined,
+  });
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Dữ liệu báo cáo chưa hợp lệ" };
+  }
+  const data = parsed.data;
+  if (!(await canAccessProject(user, data.projectId))) {
+    return { ok: false, error: "Bạn chưa được phân công vào dự án này." };
+  }
+
+  const rawWorkLogs = parseJsonArray(data.workLogsJson);
+  const rawWorkers = parseJsonArray(data.workersJson);
+  const workLogsParsed = z
+    .array(workLogInputSchema)
+    .min(1, "Cần ít nhất 1 dòng công tác")
+    .safeParse(rawWorkLogs);
+  if (!workLogsParsed.success) {
+    return {
+      ok: false,
+      error: workLogsParsed.error.issues[0]?.message ?? "Dòng công tác không hợp lệ",
+    };
+  }
+  const workersParsed = z
+    .array(workerLineSchema)
+    .min(1, "Cần ít nhất 1 dòng chấm công")
+    .safeParse(rawWorkers);
+  if (!workersParsed.success) {
+    return {
+      ok: false,
+      error: workersParsed.error.issues[0]?.message ?? "Dòng chấm công không hợp lệ",
+    };
+  }
+  const workLogs = workLogsParsed.data;
+  const workerLines = workersParsed.data;
+
+  const parsedDate = new Date(data.reportDate);
+  if (Number.isNaN(parsedDate.getTime())) {
+    return { ok: false, error: "Ngày báo cáo không hợp lệ" };
+  }
+
+  // Khóa kỳ lương: không cho ghi nhận chấm công / DSR mới vào kỳ đã khóa
+  const period = data.reportDate.slice(0, 7);
+  const payrollLock = /^\d{4}-\d{2}$/.test(period)
+    ? await prisma.payrollLock.findUnique({ where: { period } })
+    : null;
+  if (payrollLock) {
+    return {
+      ok: false,
+      error: `Kỳ lương ${period} đã bị khóa bởi ${payrollLock.lockedBy}. Không thể ghi nhận DSR/chấm công mới trong kỳ này.`,
+    };
+  }
+
+  // Ảnh hiện trường (key do upload Route Handler / R2 sinh ra)
+  let photosJson: string | null = null;
+  if (data.photosJson) {
+    let rawPhotos: unknown;
+    try {
+      rawPhotos = JSON.parse(data.photosJson);
+    } catch {
+      return { ok: false, error: "Danh sách ảnh hiện trường không hợp lệ" };
+    }
+    if (!Array.isArray(rawPhotos) || rawPhotos.some((p) => typeof p !== "string" || !isSafeUploadPath(p))) {
+      return { ok: false, error: "Đường dẫn ảnh hiện trường không hợp lệ" };
+    }
+    const validPhotos = Array.from(new Set(rawPhotos as string[])).slice(0, 10);
+    photosJson = validPhotos.length > 0 ? JSON.stringify(validPhotos) : null;
+  }
+
+  const uniqueWorkerIds = Array.from(new Set(workerLines.map((line) => line.workerId)));
+  const workers = await prisma.worker.findMany({ where: { id: { in: uniqueWorkerIds } } });
+  const workerById = new Map(workers.map((w) => [w.id, w]));
+  for (const line of workerLines) {
+    if (!workerById.has(line.workerId)) {
+      return { ok: false, error: "Không tìm thấy hồ sơ nhân công trong phiếu chấm công" };
+    }
+  }
+
+  const timesheetLines = workerLines.map((line) => {
+    const worker = workerById.get(line.workerId)!;
+    const effectiveUnits = line.shift === "FULL_DAY" ? line.workUnits : 0.5;
+    const computedLaborCost = calculateLaborDayCost({
+      workerType: worker.workerType,
+      monthlyBaseSalary: worker.monthlyBaseSalary,
+      dailyWageRate: worker.dailyWageRate,
+      workUnits: effectiveUnits,
+      overtimeHours: line.overtimeHours,
+      siteAllowanceAmount: line.siteAllowanceAmount,
+    });
+    return { ...line, worker, effectiveUnits, computedLaborCost };
+  });
+  const totalLaborCost = timesheetLines.reduce((s, t) => s + t.computedLaborCost, 0);
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      if (data.idempotencyKey) {
+        const key = `DSR:${user.id}:${data.idempotencyKey}`;
+        const existing = await tx.idempotencyKey.findUnique({ where: { key } });
+        if (existing) return;
+        await tx.idempotencyKey.create({
+          data: { key, userId: user.id, scope: "DSR" },
+        });
+      }
+      const reportNo = await nextDocNo(tx, "DSR");
+      // Giám đốc tạo thì tự duyệt; vai trò khác tạo ở trạng thái SUBMITTED chờ duyệt
+      const autoApprove = user.role === "DIRECTOR";
+      const dsr = await tx.dailySiteReport.create({
+        data: {
+          reportNo,
+          projectId: data.projectId,
+          reportDate: parsedDate,
+          weatherAm: data.weatherAm,
+          weatherPm: data.weatherPm,
+          totalWorkers: uniqueWorkerIds.length,
+          issuesBlockers: data.issuesBlockers?.trim() || null,
+          photosJson,
+          status: autoApprove ? "APPROVED" : "SUBMITTED",
+          approvedBy: autoApprove ? user.name : null,
+          approvedAt: autoApprove ? new Date() : null,
+          createdBy: user.name,
+        },
+      });
+
+      for (const log of workLogs) {
+        await tx.dailyWorkLog.create({
+          data: {
+            dsrId: dsr.id,
+            projectId: data.projectId,
+            taskId: log.taskId || null,
+            zoneId: log.zoneId || null,
+            workItemId: log.workItemId || null,
+            workTitle: log.workTitle,
+            qtyDoneToday: log.qtyDoneToday,
+            uom: log.uom,
+            workStatus: log.workStatus,
+            notes: log.notes?.trim() || null,
+          },
+        });
+
+        // Cập nhật tự động tiến độ đầu việc WBS nếu gắn với taskId
+        if (log.taskId) {
+          const task = await tx.projectTask.findUnique({ where: { id: log.taskId } });
+          if (task && task.projectId === data.projectId) {
+            const nextCompleted = task.completedQty + log.qtyDoneToday;
+            const nextPct =
+              task.targetQty > 0
+                ? Math.min(100, Math.round((nextCompleted / task.targetQty) * 1000) / 10)
+                : task.progressPct;
+            await tx.projectTask.update({
+              where: { id: task.id },
+              data: {
+                completedQty: nextCompleted,
+                progressPct: nextPct,
+                status: nextPct >= 100 ? "DONE" : "IN_PROGRESS",
+              },
+            });
+          }
+        }
+      }
+
+      await tx.laborTimesheet.createMany({
+        data: timesheetLines.map((line) => ({
+          dsrId: dsr.id,
+          projectId: data.projectId,
+          workerId: line.workerId,
+          workDate: parsedDate,
+          shift: line.shift,
+          workUnits: line.effectiveUnits,
+          overtimeHours: line.overtimeHours,
+          siteAllowanceAmount: line.siteAllowanceAmount,
+          computedLaborCost: line.computedLaborCost,
+          assignedWorkNote: line.note?.trim() || workLogs[0]?.workTitle || null,
+          approvedBy: user.name,
+        })),
+      });
+
+      if (data.expenseAmount > 0 && data.expenseCategory) {
+        const expenseNo = await nextDocNo(tx, "CP");
+        await tx.projectExpense.create({
+          data: {
+            expenseNo,
+            projectId: data.projectId,
+            dsrId: dsr.id,
+            submittedBy: user.name,
+            expenseCategory: data.expenseCategory,
+            description: data.expenseDescription || `Chi phí hiện trường từ ${reportNo}`,
+            amount: data.expenseAmount,
+            expenseDate: parsedDate,
+            status: "APPROVED",
+            approvedBy: user.name,
+          },
+        });
+      }
+
+      await writeAudit(
+        {
+          actor: user,
+          action: "DAILY_SITE_REPORT_CREATED",
+          entityType: "DAILY_SITE_REPORT",
+          entityId: dsr.id,
+          projectId: data.projectId,
+          summary: `${user.name} tạo nhật ký ${reportNo}: ${workLogs.length} công tác, ${timesheetLines.length} lượt chấm công (${uniqueWorkerIds.length} thợ)`,
+          metadata: {
+            reportNo,
+            workLogCount: workLogs.length,
+            workerCount: uniqueWorkerIds.length,
+            timesheetCount: timesheetLines.length,
+            totalLaborCost,
+            expenseAmount: data.expenseAmount,
+          },
+        },
+        tx
+      );
+    });
+  } catch (error) {
+    if ((error as { code?: string }).code === "P2002") {
+      // Yêu cầu trùng lặp (retry/offline sync) — coi như đã ghi nhận thành công
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Không lưu được báo cáo ngày",
+    };
+  }
+
+  revalidatePath("/");
+  revalidatePath("/site-work");
+  revalidatePath("/workforce");
+  revalidatePath(`/projects/${data.projectId}`);
+  return { ok: true };
+}
+
+export async function approveDailySiteReportAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "PM_SITE"]);
+  if (!user) return { ok: false, error: ACCESS_DENIED_MESSAGE };
+  const dsrId = String(formData.get("dsrId") ?? "");
+  if (!dsrId) return { ok: false, error: "Thiếu phiếu DSR" };
+
+  const dsr = await prisma.dailySiteReport.findUnique({
+    where: { id: dsrId },
+    include: { project: { select: { code: true, name: true } } },
+  });
+  if (!dsr) return { ok: false, error: "Không tìm thấy phiếu DSR" };
+  if (!(await canAccessProject(user, dsr.projectId))) {
+    return { ok: false, error: "Bạn chưa được phân công vào dự án này." };
+  }
+
+  const updated = await prisma.dailySiteReport.updateMany({
+    where: { id: dsr.id, status: "SUBMITTED" },
+    data: { status: "APPROVED", approvedBy: user.name, approvedAt: new Date() },
+  });
+  if (updated.count !== 1) return { ok: false, error: "DSR đã được duyệt hoặc không ở trạng thái chờ duyệt" };
+
+  await writeAudit({
+    actor: user,
+    action: "DAILY_SITE_REPORT_APPROVED",
+    entityType: "DAILY_SITE_REPORT",
+    entityId: dsr.id,
+    projectId: dsr.projectId,
+    summary: `${user.name} duyệt DSR ${dsr.reportNo} — dự án ${dsr.project.code}`,
+    metadata: { reportNo: dsr.reportNo },
+  });
+
+  revalidatePath("/site-work");
+  revalidatePath("/");
+  revalidatePath(`/projects/${dsr.projectId}`);
+  return { ok: true };
+}
+
+const stockMoveSchema = z.object({
+  movementType: z.enum(["ISSUE_PROJECT", "RETURN_PROJECT", "GRN_PO", "TRANSFER"]),
+  projectId: z.string().optional(),
+  warehouseId: z.string().min(1),
+  toWarehouseId: z.string().optional(),
+  itemId: z.string().min(1),
+  inputQty: z.coerce.number().positive("Số lượng phải > 0"),
+  inputUom: z.string().min(1),
+  factorToBase: z.coerce.number().positive().default(1),
+  notes: z.string().optional(),
+});
+
+class StockValidationError extends Error {}
+
+export async function createStockMovementAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "WAREHOUSE"]);
+  if (!user) {
+    return { ok: false, error: ACCESS_DENIED_MESSAGE };
+  }
+
+  const allowOverBoq = formData.get("allowOverBoq") === "on";
+  const parsed = stockMoveSchema.safeParse({
+    movementType: formData.get("movementType"),
+    projectId: formData.get("projectId") || undefined,
+    warehouseId: formData.get("warehouseId"),
+    toWarehouseId: formData.get("toWarehouseId") || undefined,
+    itemId: formData.get("itemId"),
+    inputQty: formData.get("inputQty"),
+    inputUom: formData.get("inputUom"),
+    factorToBase: formData.get("factorToBase"),
+    notes: formData.get("notes") || undefined,
+  });
+
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Dữ liệu phiếu kho không hợp lệ" };
+  }
+
+  const data = parsed.data;
+  const needsProject = data.movementType === "ISSUE_PROJECT" || data.movementType === "RETURN_PROJECT";
+  if (needsProject && !data.projectId) {
+    return { ok: false, error: "Vui lòng chọn dự án cho phiếu xuất/thu hồi" };
+  }
+  if (data.movementType === "TRANSFER") {
+    if (!data.toWarehouseId || data.toWarehouseId === data.warehouseId) {
+      return { ok: false, error: "Kho nhận điều chuyển phải khác kho xuất" };
+    }
+  }
+
+  const item = await prisma.item.findUnique({
+    where: { id: data.itemId },
+    include: { kitComponents: { include: { componentItem: true } } },
+  });
+  if (!item) {
+    return { ok: false, error: "Không tìm thấy vật tư" };
+  }
+
+  const baseQty = convertToBaseQty(data.inputQty, data.factorToBase);
+  const prefix = { ISSUE_PROJECT: "XK", RETURN_PROJECT: "TH", GRN_PO: "NK", TRANSFER: "DC" }[data.movementType];
+
+  const linesToCreate: Array<{
+    itemId: string;
+    itemName: string;
+    inputQty: number;
+    inputUom: string;
+    baseQty: number;
+    unitCostAtPosting: number;
+    totalCost: number;
+  }> = [];
+
+  if (item.itemType === "KIT" && item.kitComponents.length > 0) {
+    for (const comp of item.kitComponents) {
+      const compQty = baseQty * comp.quantityPerKit;
+      const compCost = comp.componentItem.standardCost;
+      linesToCreate.push({
+        itemId: comp.componentItemId,
+        itemName: comp.componentItem.name,
+        inputQty: compQty,
+        inputUom: comp.uom,
+        baseQty: compQty,
+        unitCostAtPosting: compCost,
+        totalCost: compQty * compCost,
+      });
+    }
+  } else {
+    linesToCreate.push({
+      itemId: item.id,
+      itemName: item.name,
+      inputQty: data.inputQty,
+      inputUom: data.inputUom,
+      baseQty,
+      unitCostAtPosting: item.standardCost,
+      totalCost: baseQty * item.standardCost,
+    });
+  }
+
+  const increasesStock =
+    data.movementType === "RETURN_PROJECT" ||
+    data.movementType === "GRN_PO" ||
+    data.movementType === "TRANSFER";
+  const decreasesStock =
+    data.movementType === "ISSUE_PROJECT" || data.movementType === "TRANSFER";
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      const docNo = await nextDocNo(tx, prefix);
+      let overBoqApprovedBy: string | null = null;
+
+      // Đối chiếu định mức BOQ hiện hành trước khi xuất công trình
+      if (data.movementType === "ISSUE_PROJECT" && data.projectId) {
+        const allowance = await computeProjectBoqAllowance(tx, data.projectId);
+        if (allowance.hasBoq) {
+          const requestedByItem = new Map<string, number>();
+          const nameByItem = new Map<string, string>();
+          for (const line of linesToCreate) {
+            requestedByItem.set(line.itemId, (requestedByItem.get(line.itemId) ?? 0) + line.baseQty);
+            nameByItem.set(line.itemId, line.itemName);
+          }
+          const over: string[] = [];
+          for (const [itemId, qty] of requestedByItem) {
+            const row = allowance.rows.find((r) => r.itemId === itemId);
+            const remaining = row?.remainingBaseQty ?? 0;
+            if (qty > remaining + 0.0001) {
+              over.push(
+                `${nameByItem.get(itemId) ?? itemId} (cần ${qty}, còn định mức ${Math.max(0, remaining)})`
+              );
+            }
+          }
+          if (over.length > 0) {
+            if (user.role === "DIRECTOR" && allowOverBoq) {
+              overBoqApprovedBy = user.name;
+            } else {
+              throw new StockValidationError(
+                `Vượt định mức BOQ: ${over.join("; ")}. Cần Giám đốc tích "Ghi đè vượt định mức" để duyệt ngoại lệ.`
+              );
+            }
+          }
+        }
+      }
+
+      const fromWarehouseId =
+        data.movementType === "ISSUE_PROJECT" || data.movementType === "TRANSFER"
+          ? data.warehouseId
+          : null;
+      const toWarehouseId =
+        data.movementType === "TRANSFER"
+          ? data.toWarehouseId!
+          : data.movementType === "GRN_PO" || data.movementType === "RETURN_PROJECT"
+            ? data.warehouseId
+            : null;
+
+      // Kiểm tra tồn kho nguồn trước khi trừ
+      if (decreasesStock) {
+        for (const line of linesToCreate) {
+          const existing = await tx.stockBalance.findFirst({
+            where: { warehouseId: data.warehouseId, itemId: line.itemId, projectId: null },
+          });
+          const onHand = existing?.onHandBaseQty ?? 0;
+          if (onHand < line.baseQty) {
+            throw new StockValidationError(
+              `Tồn kho không đủ cho ${line.itemName}: cần ${line.baseQty}, hiện có ${onHand}`
+            );
+          }
+        }
+      }
+
+      const movement = await tx.stockMovement.create({
+        data: {
+          docNo,
+          movementType: data.movementType,
+          fromWarehouseId,
+          toWarehouseId,
+          projectId: data.projectId || null,
+          status: "POSTED",
+          createdBy: user.name,
+          overBoqApprovedBy,
+          notes: data.notes || null,
+          lines: {
+            create: linesToCreate.map(({ itemName: _itemName, ...line }) => line),
+          },
+        },
+      });
+
+      for (const line of linesToCreate) {
+        if (decreasesStock) {
+          const source = await tx.stockBalance.findFirst({
+            where: { warehouseId: data.warehouseId, itemId: line.itemId, projectId: null },
+          });
+          await tx.stockBalance.update({
+            where: { id: source!.id },
+            data: { onHandBaseQty: source!.onHandBaseQty - line.baseQty },
+          });
+        }
+        if (increasesStock) {
+          const targetWh = data.movementType === "TRANSFER" ? data.toWarehouseId! : data.warehouseId;
+          const target = await tx.stockBalance.findFirst({
+            where: { warehouseId: targetWh, itemId: line.itemId, projectId: null },
+          });
+          if (target) {
+            await tx.stockBalance.update({
+              where: { id: target.id },
+              data: { onHandBaseQty: target.onHandBaseQty + line.baseQty },
+            });
+          } else {
+            await tx.stockBalance.create({
+              data: {
+                warehouseId: targetWh,
+                itemId: line.itemId,
+                onHandBaseQty: line.baseQty,
+              },
+            });
+          }
+        }
+      }
+
+      await writeAudit(
+        {
+          actor: user,
+          action: `STOCK_${data.movementType}`,
+          entityType: "STOCK_MOVEMENT",
+          entityId: movement.id,
+          projectId: data.projectId || null,
+          summary: `${user.name} lập phiếu ${docNo} (${data.movementType}): ${item.name} × ${data.inputQty} ${data.inputUom}${overBoqApprovedBy ? " — Ghi đè vượt định mức BOQ" : ""}`,
+          metadata: {
+            docNo,
+            movementType: data.movementType,
+            itemId: item.id,
+            inputQty: data.inputQty,
+            inputUom: data.inputUom,
+            baseQty,
+            overBoqApprovedBy,
+          },
+        },
+        tx
+      );
+    });
+  } catch (err) {
+    if (err instanceof StockValidationError) {
+      return { ok: false, error: err.message };
+    }
+    throw err;
+  }
+
+  revalidatePath("/");
+  revalidatePath("/warehouse");
+  if (data.projectId) revalidatePath(`/projects/${data.projectId}`);
+  return { ok: true };
+}
+
+const qaqcSchema = z.object({
+  projectId: z.string().min(1),
+  zoneId: z.string().optional(),
+  formType: z.enum([
+    "SUBMITTAL",
+    "MIR",
+    "WIR",
+    "PRESSURE_TEST",
+    "COMMISSIONING",
+    "HANDOVER",
+  ]),
+  title: z.string().min(3, "Nhập tiêu đề biên bản"),
+  testPressureBar: z.coerce.number().optional(),
+  durationMinutes: z.coerce.number().optional(),
+  measuredFlowM3h: z.coerce.number().optional(),
+  controllerProgram: z.string().optional(),
+  signedByClientName: z.string().optional(),
+});
+
+export async function createQaqcFormAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "PM_SITE", "DESIGN"]);
+  if (!user) {
+    return { ok: false, error: ACCESS_DENIED_MESSAGE };
+  }
+
+  const parsed = qaqcSchema.safeParse({
+    projectId: formData.get("projectId"),
+    zoneId: formData.get("zoneId") || undefined,
+    formType: formData.get("formType"),
+    title: formData.get("title"),
+    testPressureBar: formData.get("testPressureBar") || undefined,
+    durationMinutes: formData.get("durationMinutes") || undefined,
+    measuredFlowM3h: formData.get("measuredFlowM3h") || undefined,
+    controllerProgram: formData.get("controllerProgram") || undefined,
+    signedByClientName: formData.get("signedByClientName") || undefined,
+  });
+
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Biểu mẫu không hợp lệ" };
+  }
+
+  const data = parsed.data;
+  if (!(await canAccessProject(user, data.projectId))) {
+    return { ok: false, error: "Bạn chưa được phân công vào dự án này." };
+  }
+  const prefixMap: Record<string, string> = {
+    SUBMITTAL: "SUB",
+    MIR: "MIR",
+    WIR: "WIR",
+    PRESSURE_TEST: "PT",
+    COMMISSIONING: "COM",
+    HANDOVER: "HO",
+  };
+
+  const payload: Record<string, unknown> = {};
+  if (data.formType === "PRESSURE_TEST") {
+    payload.testPressureBar = data.testPressureBar ?? 7.0;
+    payload.durationMinutes = data.durationMinutes ?? 60;
+    payload.result = "ĐẠT";
+  }
+  if (data.formType === "COMMISSIONING") {
+    payload.measuredFlowM3h = data.measuredFlowM3h ?? 4.5;
+    payload.controllerProgram = data.controllerProgram || "05:30 AM - 15 phút";
+    payload.coverageCheck = "Đạt độ phủ > 95%";
+  }
+
+  await prisma.$transaction(async (tx) => {
+    const formNo = await nextDocNo(tx, prefixMap[data.formType]);
+    const form = await tx.qaqcForm.create({
+      data: {
+        formNo,
+        projectId: data.projectId,
+        zoneId: data.zoneId || null,
+        formType: data.formType,
+        title: data.title,
+        status: data.signedByClientName ? "APPROVED" : "SUBMITTED",
+        formPayloadJson: Object.keys(payload).length > 0 ? JSON.stringify(payload) : null,
+        signedByClientName: data.signedByClientName || null,
+        signedAt: data.signedByClientName ? new Date() : null,
+      },
+    });
+    await writeAudit(
+      {
+        actor: user,
+        action: "QAQC_FORM_CREATED",
+        entityType: "QAQC_FORM",
+        entityId: form.id,
+        projectId: data.projectId,
+        summary: `${user.name} tạo biểu mẫu ${formNo} (${data.formType}) — ${data.title}`,
+        metadata: { formNo, formType: data.formType, status: form.status },
+      },
+      tx
+    );
+  });
+
+  revalidatePath("/qaqc");
+  revalidatePath(`/projects/${data.projectId}`);
+  return { ok: true };
+}
