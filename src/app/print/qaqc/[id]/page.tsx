@@ -26,6 +26,8 @@ const PAYLOAD_LABELS: Record<string, string> = {
   coverageCheck: "Kiểm tra độ phủ",
   specItem: "Vật tư / Thiết bị trình duyệt",
   specBrand: "Hãng / Model / Catalogue",
+  supplierName: "Nhà cung cấp đề xuất / Supplier",
+  coCqDoc: "CO-CQ / Datasheet / Catalog",
   lotRef: "Số lô / CO-CQ / Phiếu giao",
   inspectedQty: "Số lượng / Quy cách kiểm tra",
   hiddenWork: "Hạng mục bị che khuất",
@@ -97,6 +99,7 @@ export default async function QaqcPrintPage({
         <div>
           <p className="text-[11px] font-bold uppercase tracking-widest text-emerald-700">ERPIRR — Hồ sơ Nghiệm thu MEPF</p>
           <h1 className="mt-1 text-xl font-bold">BIÊN BẢN {QAQC_TYPE_LABELS[form.formType] ?? form.formType}</h1>
+          <p className="text-[10px] uppercase tracking-wider text-slate-500">ERPIRR / MEPF IRRIGATION QA&amp;QC RECORD — {form.formType}</p>
           <p className="mt-1 text-sm">Số: <strong>{form.formNo}</strong></p>
         </div>
         <div className="text-right text-xs">
@@ -157,6 +160,30 @@ export default async function QaqcPrintPage({
           </p>
         )}
       </section>
+
+      {form.attachmentsJson && (() => {
+        try {
+          const parsed: unknown = JSON.parse(form.attachmentsJson);
+          const files = Array.isArray(parsed) ? parsed.filter((p): p is string => typeof p === "string") : [];
+          if (files.length === 0) return null;
+          return (
+            <section className="mt-5 rounded-lg border border-slate-300 p-3 text-xs">
+              <h2 className="text-sm font-bold uppercase tracking-wide">Tài liệu đính kèm / Attachments</h2>
+              <ul className="mt-2 space-y-1">
+                {files.map((path, index) => (
+                  <li key={path}>
+                    <a href={`/api/files/${path}`} target="_blank" rel="noreferrer" className="text-sky-700 underline">
+                      {path.split("/").pop() ?? `Tệp #${index + 1}`}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          );
+        } catch {
+          return null;
+        }
+      })()}
 
       <section className="mt-8 grid grid-cols-2 gap-8 text-center text-sm">
         <div>

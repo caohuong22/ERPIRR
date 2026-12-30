@@ -4,7 +4,7 @@ import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { FileText, PlusCircle } from "lucide-react";
 import { createExpenseClaimAction } from "@/app/wallet-actions";
 import { formatVnd } from "@/lib/format";
-import { enqueueOutbox, newClientId } from "@/lib/offline-queue";
+import { enqueueOutbox, newClientId, registerOutboxBackgroundSync } from "@/lib/offline-queue";
 import { normalizeText } from "@/lib/text";
 import { uploadReceiptFile } from "@/lib/upload-client";
 import { getGpsOnce, watermarkImageFile } from "@/lib/watermark";
@@ -127,8 +127,12 @@ export function MobileExpenseForm({
           file: fileToUpload,
           fileName: fileToUpload?.name ?? null,
           fileType: fileToUpload?.type ?? null,
+          originalFile: fileToUpload !== file ? file : null,
+          originalFileName: file?.name ?? null,
+          originalFileType: file?.type ?? null,
         });
-        setSuccess("Đang ngoại tuyến — phiếu chi đã lưu vào hàng đợi và sẽ tự gửi khi có mạng.");
+        registerOutboxBackgroundSync();
+        setSuccess("Đang ngoại tuyến — phiếu chi đã lưu vào hàng đợi và sẽ tự gửi khi có mạng (giữ cả ảnh gốc).");
         resetForm();
       };
 

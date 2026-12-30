@@ -9,6 +9,10 @@ export interface OutboxItem {
   file?: Blob | null;
   fileName?: string | null;
   fileType?: string | null;
+  /** Ảnh gốc trước khi đóng dấu GPS/thời gian (giữ lại để đối chiếu) */
+  originalFile?: Blob | null;
+  originalFileName?: string | null;
+  originalFileType?: string | null;
 }
 
 class OfflineDb extends Dexie {
@@ -63,4 +67,17 @@ export async function countOutbox(): Promise<number> {
   const db = getDb();
   if (!db) return 0;
   return db.outbox.count();
+}
+
+/** Đăng ký Background Sync với Service Worker để đồng bộ cả khi đóng tab/app. */
+export function registerOutboxBackgroundSync(): void {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+  navigator.serviceWorker.ready
+    .then((registration) => {
+      const syncManager = (registration as ServiceWorkerRegistration & {
+        sync?: { register: (tag: string) => Promise<void> };
+      }).sync;
+      if (syncManager) return syncManager.register("erpirr-outbox");
+    })
+    .catch(() => undefined);
 }

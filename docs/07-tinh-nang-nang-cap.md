@@ -89,7 +89,29 @@ Các trang in chuẩn (nút In / Lưu PDF của trình duyệt, tự ẩn menu k
 - Schema đã được áp dụng an toàn vào `prisma/dev.db` bằng `prisma db push` (chỉ thêm bảng/cột mới, giữ nguyên dữ liệu).
 - Migration PostgreSQL: dùng `npm run db:provider -- postgres` (script đã có sẵn) — lưu ý vẫn dùng `Float` ở bước chuyển đầu, chuyển `Decimal` là bước riêng sau khi kiểm thử.
 
-## 12. Giới hạn còn lại (cần đợt kỹ thuật riêng)
+## 13. Hoàn thiện contiguous End-to-End & chuẩn MEPF (đợt 3)
+
+### 13.1 Liên thông dữ liệu (5 điểm còn hở trước đó)
+- **Tự sinh bảo hành từ bàn giao**: duyệt biên bản QA/QC `HANDOVER` (`approveQaqcFormAction` / `createQaqcFormAction` / `updateQaqcFormAction`) tự tạo `WarrantyRecord` cho hợp đồng dự án theo `contract.warrantyMonths`, lịch PM đầu tiên +3 tháng, chống trùng bằng `handoverFormId`.
+- **Nghiệm thu thầu phụ đối chiếu DSR**: `recordSubcontractProgressAction` tự tổng hợp `DailyWorkLog` đã duyệt của đúng `subcontractorId` trừ phần đã đối chiếu ở đợt trước → lưu `linkedWorkLogsQty`.
+- **IPC/AR từ nghiệm thu QA/QC**: nút “Lập IPC” trên biên bản đã duyệt (`createIpcFromQaqcAction`, chống trùng `qaqcFormId`, trừ retention theo hợp đồng) và nút “Thu IPC” (`collectIpcPaymentAction` tạo `Payment INBOUND_AR`).
+- **Bảo hiểm DN vào P&L dự án**: `PayrollRecord.insuranceEmployer` phân bổ theo tỷ lệ công nội bộ của từng kỳ/dự án, cộng vào `INTERNAL_LABOR` trong `computeProjectFinancialSummary`.
+- **AP đầy đủ**: tab Công nợ NCC bổ sung bảng đối soát Hóa đơn ↔ PO (`poNo`, giá trị PO, đã hóa đơn, đã trả, chưa hóa đơn) và bảng tiền giữ lại phải trả thầu phụ (`SubcontractProgress.retentionHeldAmount`); nhật ký chung ghi bút toán giữ bảo hành Nợ 154 / Có 332; bảng cân đối kế toán đã gồm retention thầu phụ.
+
+### 13.2 Chuẩn hóa 10 module
+- **2 mẫu khảo sát SUR**: `surveyTemplate = LANDSCAPE | AGRICULTURE` với các trường riêng (mảng xanh, bản vẽ, vị trí tủ/bể, thẩm mỹ; độ dốc, chất lượng nước/lọc, loại cây, khoảng cách hàng × cây, châm phân). CRM lead có `lostReason` (bắt buộc khi chuyển `LOST`).
+- **WBS 6 giai đoạn chuẩn**: nút “Khởi tạo WBS 6 giai đoạn” (`generateStandardWbsAction`, bổ sung phase chưa có) + model `WorkAssignment` và màn hình “Kế hoạch Giao việc theo Zone / Hạng mục” tại `/site-work` (giao ngày/tuần, định mức mục tiêu, trạng thái PLANNED→IN_PROGRESS→DONE).
+- **DSR Ca máy & ảnh trước/sau**: nhập danh sách ca máy (`equipmentUsageJson`), tải ảnh phân loại Trước/Sau (`photosBeforeJson`, `photosAfterJson`) — hiển thị trên `/site-work` và bản in `/print/dsr/[id]`.
+- **So sánh BOQ**: `/projects/[id]/boq-compare` với `diffBoqVersions` (gộp theo SKU, thêm/xoá/thay đổi, chênh khối lượng, đơn giá, thành tiền bán & giá vốn), nút xuất Excel, liên kết từ tab BOQ.
+
+### 13.3 Kho, biểu mẫu & Offline
+- **Sổ Serial** (`ItemSerial`, mã unique theo item+serial): vật tư bật `trackSerial` bắt buộc nhập đủ số serial khi nhập/xuất; tự gắn kho/dự án/phiếu kho; tab “Sổ Serial thiết bị” tại `/warehouse`.
+- **Chuyển trực tiếp dự án cũ → mới** (`PROJECT_TO_PROJECT`): trong 1 transaction ghi `RETURN_PROJECT` cho dự án nguồn (trừ chi phí cũ) + `ISSUE_PROJECT` cho dự án đích (kiểm định mức BOQ đích).
+- **MAT-REC**: `MaterialReconciliation` lập từ BOQ duyệt & phiếu xuất/thu hồi, lưu snapshot từng SKU, tỷ lệ hao hụt thực tế, trình/duyệt và in `/print/mat-rec/[id]` (tab tại `/warehouse`).
+- **SUB & đính kèm**: form `SUBMITTAL` bổ sung nhà cung cấp, CO-CQ/Datasheet; biểu mẫu QA/QC hỗ trợ upload tới 5 tệp (`qaqc/`, phân quyền truy cập theo dự án qua `/api/files`), hiển thị trên bản in `/print/qaqc/[id]` (đã thêm phụ đề song ngữ).
+- **Ảnh gốc & Background Sync**: lưu `originalPhotoPath`/`originalReceiptPath` khi đóng dấu GPS/thời gian; giữ ảnh gốc trong outbox Dexie; Service Worker `sync: erpirr-outbox` phát lại hàng đợi qua `POST /api/offline/sync` ngay cả khi đóng tab/app trên Chrome/Android (iOS Safari vẫn flush khi mở lại `/m`).
+
+## 14. Giới hạn còn lại (cần đợt kỹ thuật riêng)
 
 - Chuyển toàn bộ tiền tệ từ `Float` sang `Decimal`/`BigInt` + migration dữ liệu thật sang PostgreSQL (script chuyển provider có sẵn nhưng chưa migrate dữ liệu thật).
 - Email/thông báo đẩy ngoài hệ thống (Telegram đã có lib, cần cấu hình bot thật); R2 cần credentials thật để kiểm thử end-to-end.

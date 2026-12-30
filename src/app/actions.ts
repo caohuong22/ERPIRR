@@ -1,5 +1,6 @@
 "use server";
 
+import type { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { ACCESS_DENIED_MESSAGE, requireRole } from "@/lib/auth";
@@ -325,6 +326,7 @@ const createDsrSchema = z.object({
   photosJson: z.string().optional(),
   photosBeforeJson: z.string().optional(),
   photosAfterJson: z.string().optional(),
+  originalPhotoPath: z.string().optional(),
   equipmentUsageJson: z.string().optional(),
 });
 
@@ -358,6 +360,7 @@ export async function createDailySiteReportAction(formData: FormData) {
     photosJson: formData.get("photosJson") || undefined,
     photosBeforeJson: formData.get("photosBeforeJson") || undefined,
     photosAfterJson: formData.get("photosAfterJson") || undefined,
+    originalPhotoPath: formData.get("originalPhotoPath") || undefined,
     equipmentUsageJson: formData.get("equipmentUsageJson") || undefined,
   });
   if (!parsed.success) {
@@ -549,6 +552,10 @@ export async function createDailySiteReportAction(formData: FormData) {
           photosJson,
           photosBeforeJson,
           photosAfterJson,
+          originalPhotoPath:
+            data.originalPhotoPath && isSafeUploadPath(data.originalPhotoPath)
+              ? data.originalPhotoPath
+              : null,
           equipmentUsageJson,
           status: autoApprove ? "APPROVED" : "SUBMITTED",
           approvedBy: autoApprove ? user.name : null,
@@ -1114,8 +1121,15 @@ export async function deleteDailySiteReportAction(formData: FormData) {
 }
 
 const stockMoveSchema = z.object({
-  movementType: z.enum(["ISSUE_PROJECT", "RETURN_PROJECT", "GRN_PO", "TRANSFER"]),
+  movementType: z.enum([
+    "ISSUE_PROJECT",
+    "RETURN_PROJECT",
+    "GRN_PO",
+    "TRANSFER",
+    "PROJECT_TO_PROJECT",
+  ]),
   projectId: z.string().optional(),
+  fromProjectId: z.string().optional(),
   warehouseId: z.string().min(1),
   toWarehouseId: z.string().optional(),
   itemId: z.string().min(1),
@@ -1139,6 +1153,7 @@ export async function createStockMovementAction(formData: FormData) {
   const parsed = stockMoveSchema.safeParse({
     movementType: formData.get("movementType"),
     projectId: formData.get("projectId") || undefined,
+    fromProjectId: formData.get("fromProjectId") || undefined,
     warehouseId: formData.get("warehouseId"),
     toWarehouseId: formData.get("toWarehouseId") || undefined,
     itemId: formData.get("itemId"),
@@ -1155,9 +1170,30 @@ export async function createStockMovementAction(formData: FormData) {
   }
 
   const data = parsed.data;
-  const needsProject = data.movementType === "ISSUE_PROJECT" || data.movementType === "RETURN_PROJECT";
+  const needsProject =
+    data.movementType === "ISSUE_PROJECT" ||
+    data.movementType === "RETURN_PROJECT" ||
+    data.movementType === "PROJECT_TO_PROJECT";
   if (needsProject && !data.projectId) {
-    return { ok: false, error: "Vui lòng chọn dự án cho phiếu xuất/thu hồi" };
+    return {
+      ok: false,
+      error:
+        data.movementType === "PROJECT_TO_PROJECT"
+          ? "Vui lòng chọn dự án đích cho phiếu chuyển trực tiếp"
+          : "Vui lòng chọn dự án cho phiếu xuất/thu hồi",
+    };
+  }
+  if (data.movementType === "PROJECT_TO_PROJECT") {
+    if (!data.fromProjectId || data.fromProjectId === data.projectId) {
+      return { ok: false, error: "Chọn dự án nguồn khác dự án đích để chuyển trực tiếp" };
+    }
+    const [fromAllowed, toAllowed] = await Promise.all([
+      canAccessProject(user, data.fromProjectId!),
+      canAccessProject(user, data.projectId!),
+    ]);
+    if (!fromAllowed || !toAllowed) {
+      return { ok: false, error: "Bạn chưa được phân công vào dự án nguồn hoặc dự án đích." };
+    }
   }
   if (data.movementType === "TRANSFER") {
     if (!data.toWarehouseId || data.toWarehouseId === data.warehouseId) {
@@ -1174,7 +1210,14 @@ export async function createStockMovementAction(formData: FormData) {
   }
 
   const baseQty = convertToBaseQty(data.inputQty, data.factorToBase);
-  const prefix = { ISSUE_PROJECT: "XK", RETURN_PROJECT: "TH", GRN_PO: "NK", TRANSFER: "DC" }[data.movementType];
+  const PREFIX = {
+    ISSUE_PROJECT: "XK",
+    RETURN_PROJECT: "TH",
+    GRN_PO: "NK",
+    TRANSFER: "DC",
+    PROJECT_TO_PROJECT: "DC",
+  } as const;
+  type MoveType = keyof typeof PREFIX;
 
   const rawLines: Array<{
     itemId: string;
@@ -1225,16 +1268,30 @@ export async function createStockMovementAction(formData: FormData) {
     });
   }
 
-  const increasesStock =
-    data.movementType === "RETURN_PROJECT" ||
-    data.movementType === "GRN_PO" ||
-    data.movementType === "TRANSFER";
-  const decreasesStock =
-    data.movementType === "ISSUE_PROJECT" || data.movementType === "TRANSFER";
+  for (const line of rawLines) {
+    if (!line.serialListJson) continue;
+    const serials = JSON.parse(line.serialListJson) as string[];
+    const requiredQty = Math.ceil(line.baseQty);
+    if (serials.length < requiredQty) {
+      return {
+        ok: false,
+        error: `Vật tư "${line.itemName}" được quản lý theo Serial: cần nhập ít nhất ${requiredQty} số serial (hiện có ${serials.length}).`,
+      };
+    }
+  }
 
   try {
-    await prisma.$transaction(async (tx) => {
-      const docNo = await nextDocNo(tx, prefix);
+    const postOne = async (
+      tx: Prisma.TransactionClient,
+      moveType: MoveType,
+      projectId: string | undefined,
+      noteSuffix: string
+    ) => {
+      const increasesStock =
+        moveType === "RETURN_PROJECT" || moveType === "GRN_PO" || moveType === "TRANSFER";
+      const decreasesStock = moveType === "ISSUE_PROJECT" || moveType === "TRANSFER";
+      const docNo = await nextDocNo(tx, PREFIX[moveType]);
+      const effectiveNotes = `${data.notes?.trim() ?? ""}${noteSuffix}` || null;
       let overBoqApprovedBy: string | null = null;
 
       // Giá vốn xuất/hoàn kho = bình quân gia quyền các phiếu nhập mua (GRN_PO), fallback giá vốn chuẩn
@@ -1259,8 +1316,8 @@ export async function createStockMovementAction(formData: FormData) {
       });
 
       // Đối chiếu định mức BOQ hiện hành trước khi xuất công trình
-      if (data.movementType === "ISSUE_PROJECT" && data.projectId) {
-        const allowance = await computeProjectBoqAllowance(tx, data.projectId);
+      if (moveType === "ISSUE_PROJECT" && projectId) {
+        const allowance = await computeProjectBoqAllowance(tx, projectId);
         if (allowance.hasBoq) {
           const requestedByItem = new Map<string, number>();
           const nameByItem = new Map<string, string>();
@@ -1291,13 +1348,13 @@ export async function createStockMovementAction(formData: FormData) {
       }
 
       const fromWarehouseId =
-        data.movementType === "ISSUE_PROJECT" || data.movementType === "TRANSFER"
+        moveType === "ISSUE_PROJECT" || moveType === "TRANSFER"
           ? data.warehouseId
           : null;
       const toWarehouseId =
-        data.movementType === "TRANSFER"
+        moveType === "TRANSFER"
           ? data.toWarehouseId!
-          : data.movementType === "GRN_PO" || data.movementType === "RETURN_PROJECT"
+          : moveType === "GRN_PO" || moveType === "RETURN_PROJECT"
             ? data.warehouseId
             : null;
 
@@ -1335,14 +1392,14 @@ export async function createStockMovementAction(formData: FormData) {
       const movement = await tx.stockMovement.create({
         data: {
           docNo,
-          movementType: data.movementType,
+          movementType: moveType,
           fromWarehouseId,
           toWarehouseId,
-          projectId: data.projectId || null,
+          projectId: projectId || null,
           status: "POSTED",
           createdBy: user.name,
           overBoqApprovedBy,
-          notes: data.notes || null,
+          notes: effectiveNotes,
           lines: {
             create: linesToCreate.map(({ itemName: _itemName, ...line }) => line),
           },
@@ -1351,7 +1408,7 @@ export async function createStockMovementAction(formData: FormData) {
 
       if (increasesStock) {
         for (const line of linesToCreate) {
-          const targetWh = data.movementType === "TRANSFER" ? data.toWarehouseId! : data.warehouseId;
+          const targetWh = moveType === "TRANSFER" ? data.toWarehouseId! : data.warehouseId;
           const target = await tx.stockBalance.findFirst({
             where: { warehouseId: targetWh, itemId: line.itemId, projectId: null },
           });
@@ -1372,17 +1429,68 @@ export async function createStockMovementAction(formData: FormData) {
         }
       }
 
+      // Sổ Serial: ghi nhận / cập nhật trạng thái theo từng số serial
+      for (const line of linesToCreate) {
+        if (!line.serialListJson) continue;
+        const serials = JSON.parse(line.serialListJson) as string[];
+        for (const serialNo of serials) {
+          if (moveType === "TRANSFER") {
+            const existingSerial = await tx.itemSerial.findUnique({
+              where: { itemId_serialNo: { itemId: line.itemId, serialNo } },
+            });
+            if (existingSerial) {
+              await tx.itemSerial.update({
+                where: { id: existingSerial.id },
+                data: { warehouseId: data.toWarehouseId!, movementId: movement.id },
+              });
+            }
+          } else if (decreasesStock) {
+            const existingSerial = await tx.itemSerial.findUnique({
+              where: { itemId_serialNo: { itemId: line.itemId, serialNo } },
+            });
+            if (!existingSerial || existingSerial.status !== "IN_STOCK") {
+              throw new StockValidationError(
+                `Serial "${serialNo}" của ${line.itemName} không tồn tại hoặc không ở trạng thái trong kho`
+              );
+            }
+            await tx.itemSerial.update({
+              where: { id: existingSerial.id },
+              data: { status: "ISSUED", projectId: projectId ?? existingSerial.projectId, movementId: movement.id },
+            });
+          } else if (increasesStock) {
+            const targetWh = data.warehouseId;
+            await tx.itemSerial.upsert({
+              where: { itemId_serialNo: { itemId: line.itemId, serialNo } },
+              create: {
+                itemId: line.itemId,
+                serialNo,
+                warehouseId: targetWh,
+                projectId: projectId ?? null,
+                status: "IN_STOCK",
+                movementId: movement.id,
+              },
+              update: {
+                warehouseId: targetWh,
+                projectId: projectId ?? null,
+                status: "IN_STOCK",
+                movementId: movement.id,
+              },
+            });
+          }
+        }
+      }
+
       await writeAudit(
         {
           actor: user,
-          action: `STOCK_${data.movementType}`,
+          action: `STOCK_${moveType}`,
           entityType: "STOCK_MOVEMENT",
           entityId: movement.id,
-          projectId: data.projectId || null,
-          summary: `${user.name} lập phiếu ${docNo} (${data.movementType}): ${item.name} × ${data.inputQty} ${data.inputUom}${overBoqApprovedBy ? " — Ghi đè vượt định mức BOQ" : ""}`,
+          projectId: projectId || null,
+          summary: `${user.name} lập phiếu ${docNo} (${moveType}): ${item.name} × ${data.inputQty} ${data.inputUom}${overBoqApprovedBy ? " — Ghi đè vượt định mức BOQ" : ""}`,
           metadata: {
             docNo,
-            movementType: data.movementType,
+            movementType: moveType,
             itemId: item.id,
             inputQty: data.inputQty,
             inputUom: data.inputUom,
@@ -1392,6 +1500,25 @@ export async function createStockMovementAction(formData: FormData) {
         },
         tx
       );
+    };
+
+    await prisma.$transaction(async (tx) => {
+      if (data.movementType === "PROJECT_TO_PROJECT") {
+        await postOne(
+          tx,
+          "RETURN_PROJECT",
+          data.fromProjectId,
+          ` — hoàn dự án nguồn sang ${data.projectId}`
+        );
+        await postOne(
+          tx,
+          "ISSUE_PROJECT",
+          data.projectId,
+          ` — nhận chuyển trực tiếp từ ${data.fromProjectId}`
+        );
+      } else {
+        await postOne(tx, data.movementType, data.projectId, "");
+      }
     });
   } catch (err) {
     if (err instanceof StockValidationError) {
@@ -1434,6 +1561,7 @@ export async function createStockMovementAction(formData: FormData) {
   revalidatePath("/");
   revalidatePath("/warehouse");
   if (data.projectId) revalidatePath(`/projects/${data.projectId}`);
+  if (data.fromProjectId) revalidatePath(`/projects/${data.fromProjectId}`);
   return { ok: true };
 }
 
@@ -1457,6 +1585,8 @@ const qaqcSchema = z.object({
   coverageCheck: z.string().trim().optional(),
   specItem: z.string().trim().optional(),
   specBrand: z.string().trim().optional(),
+  supplierName: z.string().trim().optional(),
+  coCqDoc: z.string().trim().optional(),
   lotRef: z.string().trim().optional(),
   inspectedQty: z.string().trim().optional(),
   hiddenWork: z.string().trim().optional(),
@@ -1486,6 +1616,8 @@ export async function createQaqcFormAction(formData: FormData) {
     coverageCheck: formData.get("coverageCheck") || undefined,
     specItem: formData.get("specItem") || undefined,
     specBrand: formData.get("specBrand") || undefined,
+    supplierName: formData.get("supplierName") || undefined,
+    coCqDoc: formData.get("coCqDoc") || undefined,
     lotRef: formData.get("lotRef") || undefined,
     inspectedQty: formData.get("inspectedQty") || undefined,
     hiddenWork: formData.get("hiddenWork") || undefined,
@@ -1531,6 +1663,8 @@ export async function createQaqcFormAction(formData: FormData) {
   } else if (data.formType === "SUBMITTAL") {
     if (data.specItem) payload.specItem = data.specItem;
     if (data.specBrand) payload.specBrand = data.specBrand;
+    if (data.supplierName) payload.supplierName = data.supplierName;
+    if (data.coCqDoc) payload.coCqDoc = data.coCqDoc;
     if (data.result) payload.result = data.result;
   } else if (data.formType === "MIR") {
     if (data.lotRef) payload.lotRef = data.lotRef;

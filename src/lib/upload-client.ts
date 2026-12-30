@@ -9,7 +9,7 @@ export type UploadReceiptResult =
  */
 export async function uploadReceiptFile(
   file: File,
-  folder: "claims" | "dsr" = "claims"
+  folder: "claims" | "dsr" | "qaqc" = "claims"
 ): Promise<UploadReceiptResult> {
   try {
     const presignRes = await fetch("/api/uploads/presign", {

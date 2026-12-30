@@ -1,8 +1,14 @@
 import { ActionButton, EditModalButton } from "@/components/edit-modal";
+import { ExportTableButton } from "@/components/export-table-button";
 import { ItemCreateForm } from "@/components/item-create-form";
 import { SectionTabs } from "@/components/section-tabs";
 import { StockMovementForm } from "@/components/stock-movement-form";
 import { createReservationAction, releaseReservationAction } from "@/app/inventory-actions";
+import {
+  deleteMaterialReconciliationAction,
+  generateMaterialReconciliationAction,
+  setMaterialReconciliationStatusAction,
+} from "@/app/material-reconciliation-actions";
 import { prisma } from "@/lib/db";
 import { formatDateVi } from "@/lib/format";
 import {
@@ -34,6 +40,7 @@ const MOVEMENT_LABELS: Record<string, string> = {
   GRN_PO: "Nhập kho NCC",
   TRANSFER: "Điều chuyển kho",
   ADJUST: "Kiểm kê / Điều chỉnh tồn",
+  PROJECT_TO_PROJECT: "Chuyển trực tiếp dự án cũ → mới",
 };
 
 export default async function WarehousePage() {
@@ -52,6 +59,27 @@ export default async function WarehousePage() {
       warehouse: { select: { code: true, name: true } },
       project: { select: { code: true } },
     },
+    orderBy: { createdAt: "desc" },
+    take: 100,
+  });
+  const serialRows = await prisma.itemSerial.findMany({
+    where: Array.isArray(accessibleProjectIds)
+      ? { OR: [{ projectId: { in: accessibleProjectIds } }, { projectId: null }] }
+      : {},
+    include: {
+      item: { select: { sku: true, name: true, baseUom: true } },
+      warehouse: { select: { code: true } },
+      project: { select: { code: true } },
+      movement: { select: { docNo: true } },
+    },
+    orderBy: { createdAt: "desc" },
+    take: 200,
+  });
+  const materialReconciliations = await prisma.materialReconciliation.findMany({
+    where: Array.isArray(accessibleProjectIds)
+      ? { projectId: { in: accessibleProjectIds } }
+      : {},
+    include: { project: { select: { code: true, name: true } } },
     orderBy: { createdAt: "desc" },
     take: 100,
   });
@@ -471,6 +499,186 @@ export default async function WarehousePage() {
                   )}
                 </section>
               </div>
+            ),
+          },
+          {
+            id: "mat-rec",
+            label: `Đối soát vật tư MAT-REC (${materialReconciliations.length})`,
+            content: (
+              <section className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-semibold text-slate-900">Biên bản Đối soát Vật tư Cuối công trình (MAT-REC)</h2>
+                    <p className="text-xs text-slate-500">
+                      So sánh định mức BOQ đã duyệt với thực xuất / thu hồi, tính tỷ lệ hao hụt thực tế theo từng SKU.
+                    </p>
+                  </div>
+                  {(role === "DIRECTOR" || role === "WAREHOUSE" || role === "PM_SITE") && (
+                    <EditModalButton
+                      title="Lập biên bản MAT-REC"
+                      description="Chốt đối soát vật tư từ BOQ duyệt và toàn bộ phiếu xuất/thu hồi đã ghi sổ."
+                      action={generateMaterialReconciliationAction}
+                      fields={[
+                        {
+                          name: "projectId",
+                          label: "Dự án *",
+                          type: "select",
+                          options: projects.map((p) => ({ value: p.id, label: `${p.code} — ${p.name}` })),
+                          required: true,
+                          fullWidth: true,
+                        },
+                        { name: "notes", label: "Ghi chú", type: "textarea", fullWidth: true },
+                      ]}
+                      triggerLabel="+ Lập MAT-REC"
+                      triggerClassName="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                      submitLabel="Tạo biên bản"
+                      showIcon={false}
+                    />
+                  )}
+                </div>
+                <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                  <table className="w-full min-w-[900px] text-left text-xs">
+                    <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+                      <tr>
+                        <th className="px-3 py-2">Số biên bản</th>
+                        <th className="px-3 py-2">Dự án</th>
+                        <th className="px-3 py-2 text-right">Định mức BOQ</th>
+                        <th className="px-3 py-2 text-right">Thực xuất</th>
+                        <th className="px-3 py-2 text-right">Thu hồi</th>
+                        <th className="px-3 py-2 text-right">Hao hụt %</th>
+                        <th className="px-3 py-2">Trạng thái</th>
+                        <th className="px-3 py-2 text-right">Thao tác</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {materialReconciliations.length === 0 && (
+                        <tr><td colSpan={8} className="px-3 py-6 text-center text-slate-500">Chưa có biên bản MAT-REC nào.</td></tr>
+                      )}
+                      {materialReconciliations.map((r) => (
+                        <tr key={r.id}>
+                          <td className="px-3 py-2 font-mono font-bold text-emerald-700">{r.recNo}</td>
+                          <td className="px-3 py-2 text-slate-700">{r.project.code} — {r.project.name}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{formatCompactVnd(r.totalAllowedCost)}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{formatCompactVnd(r.totalIssuedCost)}</td>
+                          <td className="px-3 py-2 text-right tabular-nums text-emerald-700">{formatCompactVnd(r.totalReturnedCost)}</td>
+                          <td className={`px-3 py-2 text-right font-semibold tabular-nums ${r.variancePct > 0 ? "text-rose-600" : "text-emerald-700"}`}>
+                            {r.variancePct > 0 ? "+" : ""}{r.variancePct}%
+                          </td>
+                          <td className="px-3 py-2">
+                            <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                              {r.status === "APPROVED" ? "Đã duyệt" : r.status === "SUBMITTED" ? "Chờ duyệt" : "Nháp"}
+                            </span>
+                            {r.approvedBy && <p className="text-[10px] text-slate-400">{r.approvedBy}</p>}
+                          </td>
+                          <td className="px-3 py-2 text-right">
+                            <div className="flex flex-wrap justify-end gap-1">
+                              <a
+                                href={`/print/mat-rec/${r.id}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                              >
+                                In
+                              </a>
+                              {r.status !== "APPROVED" && (
+                                <ActionButton
+                                  action={setMaterialReconciliationStatusAction}
+                                  fields={{ id: r.id, status: r.status === "DRAFT" ? "SUBMITTED" : "APPROVED" }}
+                                  label={r.status === "DRAFT" ? "Trình duyệt" : "Duyệt"}
+                                  className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700"
+                                />
+                              )}
+                              {role === "DIRECTOR" && r.status !== "APPROVED" && (
+                                <ActionButton
+                                  action={deleteMaterialReconciliationAction}
+                                  fields={{ id: r.id }}
+                                  label="Xoá"
+                                  confirmText={`Xoá biên bản ${r.recNo}?`}
+                                  className="rounded-md border border-rose-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-rose-600"
+                                />
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            ),
+          },
+          {
+            id: "serials",
+            label: `Sổ Serial thiết bị (${serialRows.length})`,
+            content: (
+              <section className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-semibold text-slate-900">Truy xuất Serial / IMEI thiết bị</h2>
+                    <p className="text-xs text-slate-500">
+                      Vật tư bật “Theo dõi Serial” bắt buộc nhập đủ số serial khi nhập/xuất kho; tự gắn dự án &amp; phiếu kho để truy xuất bảo hành.
+                    </p>
+                  </div>
+                  <ExportTableButton
+                    fileName="ERPIRR-So-Serial"
+                    sheetName="Serial"
+                    headers={["Serial", "SKU", "Vật tư", "Kho", "Dự án", "Trạng thái", "Phiếu kho", "Ngày ghi nhận"]}
+                    rows={serialRows.map((s) => [
+                      s.serialNo,
+                      s.item.sku,
+                      s.item.name,
+                      s.warehouse?.code ?? "—",
+                      s.project?.code ?? "—",
+                      s.status,
+                      s.movement?.docNo ?? "—",
+                      formatDateVi(s.createdAt),
+                    ])}
+                  />
+                </div>
+                <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                  <table className="w-full min-w-[860px] text-left text-xs">
+                    <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+                      <tr>
+                        <th className="px-3 py-2">Số Serial</th>
+                        <th className="px-3 py-2">Vật tư</th>
+                        <th className="px-3 py-2">Kho / Dự án</th>
+                        <th className="px-3 py-2">Phiếu kho</th>
+                        <th className="px-3 py-2">Trạng thái</th>
+                        <th className="px-3 py-2">Ngày</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {serialRows.length === 0 && (
+                        <tr><td colSpan={6} className="px-3 py-6 text-center text-slate-500">Chưa có serial nào được ghi nhận.</td></tr>
+                      )}
+                      {serialRows.map((s) => (
+                        <tr key={s.id}>
+                          <td className="px-3 py-2 font-mono font-bold text-slate-900">{s.serialNo}</td>
+                          <td className="px-3 py-2">
+                            <span className="font-mono text-[10px] font-bold text-emerald-700">{s.item.sku}</span> — {s.item.name}
+                          </td>
+                          <td className="px-3 py-2 text-slate-600">
+                            {s.warehouse?.code ?? "—"}{s.project ? ` · ${s.project.code}` : ""}
+                          </td>
+                          <td className="px-3 py-2 font-mono text-slate-600">{s.movement?.docNo ?? "—"}</td>
+                          <td className="px-3 py-2">
+                            <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                              s.status === "IN_STOCK"
+                                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                : s.status === "ISSUED"
+                                  ? "border-sky-200 bg-sky-50 text-sky-700"
+                                  : "border-slate-200 bg-slate-50 text-slate-600"
+                            }`}>
+                              {s.status === "IN_STOCK" ? "Trong kho" : s.status === "ISSUED" ? "Đã xuất dự án" : s.status}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 text-slate-600">{formatDateVi(s.createdAt)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
             ),
           },
           {

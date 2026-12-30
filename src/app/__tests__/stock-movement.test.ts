@@ -391,4 +391,30 @@ describe("createStockMovementAction", () => {
       data: { onHandBaseQty: { decrement: 6 } },
     });
   });
+
+  it("bắt buộc nhập đủ số Serial khi vật tư bật trackSerial", async () => {
+    prismaMock.item.findUnique.mockResolvedValue({
+      ...pipeItem,
+      trackSerial: true,
+    });
+    const result = await createStockMovementAction(
+      issueForm({
+        inputQty: "2",
+        inputUom: "cái",
+        factorToBase: "1",
+        serialList: "ONLY-ONE",
+      })
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("cần nhập ít nhất 2 số serial");
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("chặn chuyển trực tiếp dự án cũ → mới khi thiếu dự án nguồn", async () => {
+    const result = await createStockMovementAction(
+      issueForm({ movementType: "PROJECT_TO_PROJECT" })
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("dự án nguồn");
+  });
 });

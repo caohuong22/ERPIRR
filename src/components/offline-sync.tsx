@@ -6,10 +6,16 @@ import { createExpenseClaimAction } from "@/app/wallet-actions";
 import {
   countOutbox,
   listOutbox,
+  registerOutboxBackgroundSync,
   removeOutboxItem,
   type OutboxItem,
 } from "@/lib/offline-queue";
 import { uploadReceiptFile } from "@/lib/upload-client";
+
+function withOriginalSuffix(name: string): string {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? `${name.slice(0, dot)}-original${name.slice(dot)}` : `${name}-original`;
+}
 
 async function syncOne(item: OutboxItem): Promise<"done" | "retry" | "drop"> {
   const fd = new FormData();
@@ -32,6 +38,15 @@ async function syncOne(item: OutboxItem): Promise<"done" | "retry" | "drop"> {
         }
         fd.set("receiptPath", uploaded.path);
       }
+      if (item.originalFile) {
+        const original = new File(
+          [item.originalFile],
+          withOriginalSuffix(item.originalFileName || item.fileName || "receipt.jpg"),
+          { type: item.originalFileType || "image/jpeg" }
+        );
+        const savedOriginal = await uploadReceiptFile(original);
+        if (savedOriginal.ok) fd.set("originalReceiptPath", savedOriginal.path);
+      }
       const res = await createExpenseClaimAction(fd);
       return res.ok ? "done" : "drop";
     }
@@ -47,6 +62,15 @@ async function syncOne(item: OutboxItem): Promise<"done" | "retry" | "drop"> {
           return uploaded.networkError ? "retry" : "drop";
         }
         fd.set("photosJson", JSON.stringify([uploaded.path]));
+      }
+      if (item.originalFile) {
+        const original = new File(
+          [item.originalFile],
+          withOriginalSuffix(item.originalFileName || item.fileName || "site-photo.jpg"),
+          { type: item.originalFileType || "image/jpeg" }
+        );
+        const savedOriginal = await uploadReceiptFile(original, "dsr");
+        if (savedOriginal.ok) fd.set("originalPhotoPath", savedOriginal.path);
       }
       const res = await createDailySiteReportAction(fd);
       return res.ok ? "done" : "drop";
@@ -99,6 +123,7 @@ export function OfflineSync() {
   }, [refresh]);
 
   useEffect(() => {
+    registerOutboxBackgroundSync();
     void refresh().then(() => void flush());
     const onOnline = () => void flush();
     const onOffline = () => void refresh();

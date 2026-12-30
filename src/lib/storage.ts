@@ -99,12 +99,12 @@ export async function saveUpload(
  * Chỉ chấp nhận đường dẫn do upload của hệ thống sinh ra (chống path traversal).
  */
 export function isSafeUploadPath(relativePath: string): boolean {
-  return /^(claims|dsr|misc)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|jpeg|png|webp|pdf)$/i.test(
+  return /^(claims|dsr|qaqc|misc)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|jpeg|png|webp|pdf)$/i.test(
     relativePath
   );
 }
 
-export const ALLOWED_UPLOAD_FOLDERS = new Set(["claims", "dsr", "misc"]);
+export const ALLOWED_UPLOAD_FOLDERS = new Set(["claims", "dsr", "qaqc", "misc"]);
 
 export async function uploadFileExists(relativePath: string): Promise<boolean> {
   if (!isSafeUploadPath(relativePath)) return false;

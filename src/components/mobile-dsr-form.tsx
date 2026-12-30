@@ -5,7 +5,7 @@ import { FileText, HardHat, PlusCircle, X } from "lucide-react";
 import { createDailySiteReportAction } from "@/app/actions";
 import { calculateLaborDayCost } from "@/lib/domain/irrigation-math";
 import { formatVnd } from "@/lib/format";
-import { enqueueOutbox, newClientId } from "@/lib/offline-queue";
+import { enqueueOutbox, newClientId, registerOutboxBackgroundSync } from "@/lib/offline-queue";
 import { uploadReceiptFile } from "@/lib/upload-client";
 import { getGpsOnce, watermarkImageFile } from "@/lib/watermark";
 
@@ -199,8 +199,12 @@ export function MobileDsrForm({
         file: photoToUpload,
         fileName: photoToUpload?.name ?? null,
         fileType: photoToUpload?.type ?? null,
+        originalFile: photoToUpload !== photoFile ? photoFile : null,
+        originalFileName: photoFile?.name ?? null,
+        originalFileType: photoFile?.type ?? null,
       });
-      setSuccess("Đang ngoại tuyến — nhật ký đã lưu vào hàng đợi và sẽ tự gửi khi có mạng.");
+      registerOutboxBackgroundSync();
+      setSuccess("Đang ngoại tuyến — nhật ký đã lưu vào hàng đợi và sẽ tự gửi khi có mạng (giữ cả ảnh gốc).");
       resetForm();
     };
 

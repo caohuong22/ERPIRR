@@ -182,6 +182,7 @@ const claimSchema = z.object({
   description: z.string().min(2, "Nhập nội dung chi"),
   expenseDate: z.string().optional(),
   receiptPath: z.string().optional(),
+  originalReceiptPath: z.string().optional(),
   idempotencyKey: z.string().max(120).optional(),
 });
 
@@ -196,6 +197,7 @@ export async function createExpenseClaimAction(formData: FormData) {
     description: formData.get("description"),
     expenseDate: formData.get("expenseDate") || undefined,
     receiptPath: formData.get("receiptPath") || undefined,
+    originalReceiptPath: formData.get("originalReceiptPath") || undefined,
     idempotencyKey: formData.get("idempotencyKey") || undefined,
   });
   if (!parsed.success) {
@@ -263,6 +265,10 @@ export async function createExpenseClaimAction(formData: FormData) {
           description: d.description.trim(),
           expenseDate: claimExpenseDate,
           receiptPath,
+          originalReceiptPath:
+            d.originalReceiptPath && isSafeUploadPath(d.originalReceiptPath)
+              ? d.originalReceiptPath
+              : null,
           status: "PENDING",
         },
       });

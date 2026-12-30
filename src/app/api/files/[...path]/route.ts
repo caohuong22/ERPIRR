@@ -42,7 +42,25 @@ export async function GET(
   const role = session.user.role;
   const isFinanceAdmin = role === "DIRECTOR" || role === "ACCOUNTING";
   if (!isFinanceAdmin) {
-    if (relativeKey.startsWith("claims/")) {
+    if (relativeKey.startsWith("qaqc/")) {
+      const accessibleProjectIds = await getAccessibleProjectIds(session.user);
+      const scopeProjectIds = Array.isArray(accessibleProjectIds)
+        ? accessibleProjectIds
+        : (
+            await prisma.projectMember.findMany({
+              where: { userId: session.user.id },
+              select: { projectId: true },
+            })
+          ).map((m) => m.projectId);
+      if (scopeProjectIds.length === 0) return new Response("Forbidden", { status: 403 });
+      const qaqcCount = await prisma.qaqcForm.count({
+        where: {
+          projectId: { in: scopeProjectIds },
+          attachmentsJson: { contains: relativeKey },
+        },
+      });
+      if (qaqcCount === 0) return new Response("Forbidden", { status: 403 });
+    } else if (relativeKey.startsWith("claims/")) {
       const accessibleProjectIds = await getAccessibleProjectIds(session.user);
       const claim = await prisma.expenseClaim.findFirst({
         where: { receiptPath: relativeKey },

@@ -28,6 +28,8 @@ const qaqcUpdateSchema = z.object({
   coverageCheck: z.string().trim().optional(),
   specItem: z.string().trim().optional(),
   specBrand: z.string().trim().optional(),
+  supplierName: z.string().trim().optional(),
+  coCqDoc: z.string().trim().optional(),
   lotRef: z.string().trim().optional(),
   inspectedQty: z.string().trim().optional(),
   hiddenWork: z.string().trim().optional(),
@@ -54,6 +56,8 @@ export async function updateQaqcFormAction(formData: FormData) {
     coverageCheck: formData.get("coverageCheck") || undefined,
     specItem: formData.get("specItem") || undefined,
     specBrand: formData.get("specBrand") || undefined,
+    supplierName: formData.get("supplierName") || undefined,
+    coCqDoc: formData.get("coCqDoc") || undefined,
     lotRef: formData.get("lotRef") || undefined,
     inspectedQty: formData.get("inspectedQty") || undefined,
     hiddenWork: formData.get("hiddenWork") || undefined,
@@ -91,6 +95,8 @@ export async function updateQaqcFormAction(formData: FormData) {
   } else if (existing.formType === "SUBMITTAL") {
     if (d.specItem) nextPayload.specItem = d.specItem;
     if (d.specBrand) nextPayload.specBrand = d.specBrand;
+    if (d.supplierName) nextPayload.supplierName = d.supplierName;
+    if (d.coCqDoc) nextPayload.coCqDoc = d.coCqDoc;
     if (d.result) nextPayload.result = d.result;
   } else if (existing.formType === "MIR") {
     if (d.lotRef) nextPayload.lotRef = d.lotRef;

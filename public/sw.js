@@ -50,6 +50,92 @@ async function networkFirstPage(request) {
   }
 }
 
+// Background Sync: phát lại hàng đợi ngoại tuyến ngay cả khi tab/app đã đóng (Chrome/Android).
+// iOS Safari không hỗ trợ Background Sync API — khi mở lại /m, OfflineSync sẽ flush như cũ.
+self.addEventListener("sync", (event) => {
+  if (event.tag === "erpirr-outbox") {
+    event.waitUntil(replayOutbox());
+  }
+});
+
+function openOutboxDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open("erpirr-offline", 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains("outbox")) {
+        req.result.createObjectStore("outbox", { keyPath: "id" });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function readOutbox() {
+  const db = await openOutboxDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("outbox", "readonly");
+    const req = tx.objectStore("outbox").getAll();
+    req.onsuccess = () => resolve(req.result || []);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function deleteOutbox(id) {
+  const db = await openOutboxDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("outbox", "readwrite");
+    tx.objectStore("outbox").delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function blobToBase64(blob) {
+  if (!blob) return null;
+  const buf = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 8192) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+  }
+  return btoa(binary);
+}
+
+async function replayOutbox() {
+  const items = await readOutbox();
+  if (!items.length) return;
+  const payload = [];
+  for (const item of items) {
+    payload.push({
+      id: item.id,
+      kind: item.kind,
+      payload: item.payload || {},
+      fileBase64: item.file ? await blobToBase64(item.file) : null,
+      fileName: item.fileName || null,
+      fileType: item.fileType || null,
+      originalFileBase64: item.originalFile ? await blobToBase64(item.originalFile) : null,
+      originalFileName: item.originalFileName || null,
+      originalFileType: item.originalFileName ? item.originalFileType : null,
+    });
+  }
+  const res = await fetch("/api/offline/sync", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ items: payload }),
+  });
+  if (!res.ok) throw new Error("Offline sync endpoint failed: " + res.status);
+  const data = await res.json();
+  for (const r of data.results || []) {
+    if (r.outcome === "done" || r.outcome === "drop") {
+      await deleteOutbox(r.id);
+    }
+  }
+  if ((data.results || []).some((r) => r.outcome === "retry")) {
+    throw new Error("Có bản ghi chờ thử lại");
+  }
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;

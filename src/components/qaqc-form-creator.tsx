@@ -3,6 +3,7 @@
 import { useRef, useState, useTransition } from "react";
 import { FileCheck2 } from "lucide-react";
 import { createQaqcFormAction } from "@/app/actions";
+import { uploadReceiptFile } from "@/lib/upload-client";
 
 interface QaqcCreatorProps {
   projects: Array<{ id: string; code: string; name: string }>;
@@ -19,6 +20,7 @@ export function QaqcFormCreator({ projects, zones }: QaqcCreatorProps) {
   const formRef = useRef<HTMLFormElement | null>(null);
   const [projectId, setProjectId] = useState(projects[0]?.id ?? "");
   const [formType, setFormType] = useState("PRESSURE_TEST");
+  const [attachments, setAttachments] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -28,6 +30,7 @@ export function QaqcFormCreator({ projects, zones }: QaqcCreatorProps) {
   function handleSubmit(formData: FormData) {
     setError(null);
     setSuccess(null);
+    formData.set("attachmentsJson", JSON.stringify(attachments));
     startTransition(async () => {
       const res = await createQaqcFormAction(formData);
       if (!res.ok) {
@@ -37,6 +40,7 @@ export function QaqcFormCreator({ projects, zones }: QaqcCreatorProps) {
           "Đã lưu biên bản QA/QC vào sổ hồ sơ. Bấm vào Số biên bản bên dưới để mở bản in A4 chuẩn."
         );
         formRef.current?.reset();
+        setAttachments([]);
       }
     });
   }
@@ -244,7 +248,7 @@ export function QaqcFormCreator({ projects, zones }: QaqcCreatorProps) {
         )}
 
         {formType === "SUBMITTAL" && (
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">
                 Vật tư / Thiết bị trình duyệt
@@ -262,6 +266,26 @@ export function QaqcFormCreator({ projects, zones }: QaqcCreatorProps) {
               <input
                 name="specBrand"
                 placeholder="VD: RainBird / 1804-SAM"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Nhà cung cấp đề xuất
+              </label>
+              <input
+                name="supplierName"
+                placeholder="VD: Công ty TNHH Thiết bị Tưới ABC"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                CO-CQ / Datasheet / Catalog đính kèm
+              </label>
+              <input
+                name="coCqDoc"
+                placeholder="VD: CO-CQ số 123/2026, Datasheet RainBird 1804 Rev.2"
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
               />
             </div>
@@ -380,6 +404,44 @@ export function QaqcFormCreator({ projects, zones }: QaqcCreatorProps) {
                 ))}
               </select>
             </div>
+          </div>
+        )}
+      </div>
+
+      <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50/60 p-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="font-semibold text-slate-800">Tệp đính kèm biên bản (Datasheet / CO-CQ / Ảnh / As-built)</p>
+            <p className="text-[11px] text-slate-500">Tối đa 5 tệp, mỗi tệp ≤ 8MB; lưu trên R2 hoặc thư mục uploads.</p>
+          </div>
+          <input
+            type="file"
+            accept="image/*,.pdf"
+            multiple
+            className="max-w-[230px] text-[11px]"
+            onChange={async (e) => {
+              const files = Array.from(e.target.files ?? []).slice(0, 5 - attachments.length);
+              e.target.value = "";
+              const uploaded: string[] = [];
+              for (const file of files) {
+                const res = await uploadReceiptFile(file, "qaqc");
+                if (res.ok) uploaded.push(res.path);
+                else setError(res.error);
+              }
+              if (uploaded.length > 0) setAttachments((prev) => [...prev, ...uploaded].slice(0, 5));
+            }}
+          />
+        </div>
+        {attachments.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {attachments.map((path, idx) => (
+              <span key={path} className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px]">
+                <a href={`/api/files/${path}`} target="_blank" rel="noreferrer" className="text-sky-700 underline">
+                  Tệp #{idx + 1}
+                </a>
+                <button type="button" onClick={() => setAttachments((prev) => prev.filter((p) => p !== path))} className="text-rose-600">×</button>
+              </span>
+            ))}
           </div>
         )}
       </div>

@@ -78,6 +78,8 @@ export default async function QaqcPage() {
       coverageCheck: str(parsedPayload.coverageCheck),
       specItem: str(parsedPayload.specItem),
       specBrand: str(parsedPayload.specBrand),
+      supplierName: str(parsedPayload.supplierName),
+      coCqDoc: str(parsedPayload.coCqDoc),
       lotRef: str(parsedPayload.lotRef),
       inspectedQty: str(parsedPayload.inspectedQty),
       hiddenWork: str(parsedPayload.hiddenWork),

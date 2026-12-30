@@ -25,6 +25,8 @@ export const QAQC_PAYLOAD_LABELS: Record<string, string> = {
   coverageCheck: "Kiểm tra độ phủ",
   specItem: "Vật tư / Thiết bị trình duyệt",
   specBrand: "Hãng / Model / Catalogue",
+  supplierName: "Nhà cung cấp đề xuất",
+  coCqDoc: "CO-CQ / Datasheet / Catalog",
   lotRef: "Số lô / CO-CQ / Phiếu giao",
   inspectedQty: "Số lượng / Quy cách kiểm tra",
   hiddenWork: "Hạng mục bị che khuất",
@@ -56,6 +58,8 @@ export interface QaqcGridRow {
   coverageCheck: string | null;
   specItem: string | null;
   specBrand: string | null;
+  supplierName: string | null;
+  coCqDoc: string | null;
   lotRef: string | null;
   inspectedQty: string | null;
   hiddenWork: string | null;
@@ -123,6 +127,8 @@ function editFields(r: QaqcGridRow): ModalField[] {
     fields.push(
       { name: "specItem", label: "Vật tư / Thiết bị trình duyệt", defaultValue: r.specItem ?? "" },
       { name: "specBrand", label: "Hãng / Model / Catalogue", defaultValue: r.specBrand ?? "" },
+      { name: "supplierName", label: "Nhà cung cấp đề xuất", defaultValue: r.supplierName ?? "" },
+      { name: "coCqDoc", label: "CO-CQ / Datasheet / Catalog", defaultValue: r.coCqDoc ?? "", fullWidth: true },
       resultField
     );
   } else if (r.formType === "MIR") {

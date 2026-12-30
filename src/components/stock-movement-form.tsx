@@ -39,6 +39,7 @@ const MOVEMENT_LABELS: Record<string, string> = {
   RETURN_PROJECT: "Thu hồi Vật tư Dư về Kho",
   GRN_PO: "Nhập kho (GRN / NCC)",
   TRANSFER: "Điều chuyển giữa các kho",
+  PROJECT_TO_PROJECT: "Chuyển thẳng dự án cũ → dự án mới",
 };
 
 export function StockMovementForm({
@@ -50,6 +51,7 @@ export function StockMovementForm({
 }: StockMovementFormProps) {
   const [movementType, setMovementType] = useState("ISSUE_PROJECT");
   const [projectId, setProjectId] = useState(projects[0]?.id ?? "");
+  const [fromProjectId, setFromProjectId] = useState(projects[1]?.id ?? "");
   const [warehouseId, setWarehouseId] = useState(warehouses[0]?.id ?? "");
   const [toWarehouseId, setToWarehouseId] = useState(
     warehouses[1]?.id ?? warehouses[0]?.id ?? ""
@@ -83,7 +85,10 @@ export function StockMovementForm({
   const activeUom =
     uomOptions.find((u) => u.key === selectedUomKey) ?? uomOptions[0];
 
-  const needsProject = movementType === "ISSUE_PROJECT" || movementType === "RETURN_PROJECT";
+  const needsProject =
+    movementType === "ISSUE_PROJECT" ||
+    movementType === "RETURN_PROJECT" ||
+    movementType === "PROJECT_TO_PROJECT";
   const allowance = useMemo(() => {
     if (movementType !== "ISSUE_PROJECT") return null;
     return boqAllowances.find(
@@ -114,7 +119,9 @@ export function StockMovementForm({
   const warehouseLabel =
     movementType === "ISSUE_PROJECT" || movementType === "TRANSFER"
       ? "Kho xuất *"
-      : "Kho nhận *";
+      : movementType === "PROJECT_TO_PROJECT"
+        ? "Kho trung chuyển *"
+        : "Kho nhận *";
 
   return (
     <form
@@ -163,9 +170,29 @@ export function StockMovementForm({
           </select>
         </div>
 
+        {movementType === "PROJECT_TO_PROJECT" && (
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">
+              Dự án nguồn (trừ chi phí cũ) *
+            </label>
+            <select
+              name="fromProjectId"
+              value={fromProjectId}
+              onChange={(e) => setFromProjectId(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            >
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.code} — {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         <div>
           <label className="mb-1 block text-xs font-medium text-slate-700">
-            Dự án {needsProject ? "*" : "(tùy chọn)"}
+            {movementType === "PROJECT_TO_PROJECT" ? "Dự án đích (nhận chi phí) *" : `Dự án ${needsProject ? "*" : "(tùy chọn)"}`}
           </label>
           <select
             name="projectId"
