@@ -11,6 +11,7 @@
     "test": "vitest run",
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",
+    "db:clear": "tsx scripts/clear-demo-data.ts",
     "db:studio": "prisma studio",
     "db:provider": "node scripts/switch-postgres.mjs",
     "backup": "node scripts/backup-db.mjs",
