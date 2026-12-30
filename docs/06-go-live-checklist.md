@@ -90,8 +90,11 @@ node .next/standalone/server.js   # PM2 hoặc systemd
 - [ ] Đổi mật khẩu tài khoản demo: đặt `SEED_DEMO_PASSWORD` trước khi seed, hoặc đổi trực tiếp trong DB/qua script quản trị.
 - [ ] `SESSION_COOKIE_SECURE=true`; firewall chỉ mở 80/443 (+ SSH); PostgreSQL chỉ nghe `127.0.0.1`.
 - [ ] Đăng nhập đã có rate-limit: sai 5 lần / email → khóa 10 phút (in-memory, 1 instance).
+- [ ] Đổi mật khẩu qua `npm run user:password` tự tăng `User.sessionVersion` → mọi phiên đăng nhập cũ bị vô hiệu hóa ngay.
+- [ ] `GET /api/files/[...path]` yêu cầu phiên đăng nhập (trả 401 nếu chưa đăng nhập).
+- [ ] `next.config.ts` gắn Content-Security-Policy cùng các security header khác.
 - [ ] Không commit `.env`; `prisma/dev.db`, `storage/uploads`, `storage/backups` nằm ngoài git.
-- [ ] Đã chuyển toàn bộ xuất/nhập Excel sang `exceljs` (bỏ `xlsx`). Lưu ý `npm audit` vẫn báo advisory gián tiếp từ `unzipper` (trong `exceljs`) và `deepmerge-ts/effect` (trong Prisma 6.19.3) — theo dõi bản vá khi nâng cấp Prisma/exceljs; không mở tính năng giải nén tệp ngoài luồng import BOQ.
+- [ ] Đã chuyển toàn bộ xuất/nhập Excel sang `exceljs` (bỏ `xlsx`). Các advisory của `unzipper`/`uuid` (trong `exceljs`) và `deepmerge-ts`/`effect` (trong Prisma CLI) đã được xử lý bằng `overrides` trong `package.json` (`npm audit` = 0 lỗ hổng). Khi nâng cấp `exceljs`/Prisma cần rà soát lại các override này.
 
 ### 1.6 Dữ liệu thật & huấn luyện
 
@@ -112,6 +115,8 @@ node .next/standalone/server.js   # PM2 hoặc systemd
 | `deploy/erpirr.service` | systemd unit (Ubuntu/Debian) |
 | `Dockerfile.prod` + `docker-compose.prod.yml` | Phương án Docker: PostgreSQL 16 + app standalone (tự đổi provider Postgres trong image) + Caddy HTTPS |
 | `scripts/switch-postgres.mjs`, `scripts/backup-db.mjs` | Đổi provider & backup |
+| `.github/workflows/ci.yml` | CI: `npm ci` → `prisma generate` → typecheck → test → build trên mỗi push/PR |
+| `vitest.config.ts` + `src/**/__tests__/*.test.ts` | Unit test cho domain math/finance, BOQ allowance, ví tạm ứng (`wallet-core`), xuất/nhập/điều chuyển kho, phân quyền công trình |
 
 **Chạy nhanh trên VPS native (khuyến nghị VPS ≤ 4GB):**
 
@@ -216,5 +221,5 @@ Luồng:
 - Background Sync thực sự khi **đóng hẳn trình duyệt/app** (hiện offline queue đồng bộ khi app `/m` còn mở / được mở lại); chưa giữ lại ảnh gốc sau watermark.
 - Công nợ NCC chưa tự sinh bút toán `Payment` dòng tiền dự án; chưa có hóa đơn đầu vào/đối chiếu công nợ theo hợp đồng.
 - Chưa chạy thật PostgreSQL/R2 trên server (xem mục 1.1, 1.3); chưa có ETL dữ liệu SQLite thật → Postgres; chưa migrate tiền `Float → Decimal/BigInt`.
-- Advisory `npm audit` còn từ `exceljs` (unzipper/uuid) & Prisma 6.19.3 (deepmerge-ts/effect); cân nhắc nâng cấp khi có bản vá.
-- Hạ tầng nâng cao: Redis rate-limit đa instance, monitoring tập trung, Playwright E2E/CI.
+- Đã xử lý advisory `npm audit` bằng `overrides` (unzipper/uuid cho exceljs; deepmerge-ts/effect cho @prisma/config); khi nâng cấp Prisma lên 7+/exceljs cần bỏ override tương ứng và kiểm tra lại.
+- Hạ tầng nâng cao: Redis rate-limit đa instance, monitoring tập trung, Playwright E2E, test tích hợp với PostgreSQL thật.
