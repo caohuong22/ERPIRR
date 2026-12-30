@@ -65,9 +65,28 @@ export function CustomerCreateForm() {
               className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
             <input
+              name="email"
+              type="email"
+              placeholder="Email"
+              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+            <input
+              name="taxCode"
+              placeholder="Mã số thuế"
+              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+            <input
+              name="creditLimit"
+              type="number"
+              min={0}
+              step={1000}
+              placeholder="Hạn mức công nợ (đ)"
+              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+            <input
               name="billingAddress"
               placeholder="Địa chỉ"
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:col-span-2"
             />
           </div>
           <div className="mt-3 flex justify-end gap-2">

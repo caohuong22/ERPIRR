@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { writeAudit } from "@/lib/audit";
 import { ACCESS_DENIED_MESSAGE, requireRole } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { nextDocNo } from "@/lib/doc-number";
@@ -240,11 +241,51 @@ export async function createWorkItemCatalogAction(formData: FormData) {
 }
 
 const customerSchema = z.object({
-  name: z.string().min(2, "Nhập tên khách hàng / chủ đầu tư"),
+  name: z.string().trim().min(2, "Nhập tên khách hàng / chủ đầu tư"),
   customerType: z.enum(["INDIVIDUAL", "CONTRACTOR", "FARM", "DEALER"]),
   phone: z.string().optional(),
+  email: z.string().trim().email("Email không hợp lệ").optional(),
+  taxCode: z.string().optional(),
   billingAddress: z.string().optional(),
+  creditLimit: z.coerce.number().min(0, "Hạn mức công nợ không được âm").default(0),
 });
+
+function optionalTrimmed(value: FormDataEntryValue | null): string | undefined {
+  const text = typeof value === "string" ? value.trim() : "";
+  return text || undefined;
+}
+
+function parseCustomerForm(formData: FormData) {
+  return customerSchema.safeParse({
+    name: formData.get("name"),
+    customerType: formData.get("customerType"),
+    phone: optionalTrimmed(formData.get("phone")),
+    email: optionalTrimmed(formData.get("email")),
+    taxCode: optionalTrimmed(formData.get("taxCode")),
+    billingAddress: optionalTrimmed(formData.get("billingAddress")),
+    creditLimit: formData.get("creditLimit") ?? 0,
+  });
+}
+
+function customerAuditSnapshot(c: {
+  name: string;
+  customerType: string;
+  phone: string | null;
+  email: string | null;
+  taxCode: string | null;
+  billingAddress: string | null;
+  creditLimit: number;
+}) {
+  return {
+    name: c.name,
+    customerType: c.customerType,
+    phone: c.phone,
+    email: c.email,
+    taxCode: c.taxCode,
+    billingAddress: c.billingAddress,
+    creditLimit: c.creditLimit,
+  };
+}
 
 export async function createCustomerAction(formData: FormData) {
   const user = await requireRole(["DIRECTOR", "SALES"]);
@@ -252,12 +293,7 @@ export async function createCustomerAction(formData: FormData) {
     return { ok: false, error: ACCESS_DENIED_MESSAGE };
   }
 
-  const parsed = customerSchema.safeParse({
-    name: formData.get("name"),
-    customerType: formData.get("customerType"),
-    phone: formData.get("phone") || undefined,
-    billingAddress: formData.get("billingAddress") || undefined,
-  });
+  const parsed = parseCustomerForm(formData);
 
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Dữ liệu khách hàng không hợp lệ" };
@@ -268,13 +304,78 @@ export async function createCustomerAction(formData: FormData) {
     includeYear: false,
     padStart: 3,
   });
-  await prisma.customer.create({
+  const created = await prisma.customer.create({
     data: {
       code,
       name: d.name.trim(),
       customerType: d.customerType,
       phone: d.phone || null,
+      email: d.email || null,
+      taxCode: d.taxCode || null,
       billingAddress: d.billingAddress || null,
+      creditLimit: d.creditLimit,
+    },
+  });
+
+  await writeAudit({
+    actor: user,
+    action: "CUSTOMER_CREATED",
+    entityType: "CUSTOMER",
+    entityId: created.id,
+    summary: `${user.name} thêm khách hàng ${created.code} — ${created.name}`,
+    metadata: customerAuditSnapshot(created),
+  });
+
+  revalidatePath("/");
+  revalidatePath("/projects");
+  return { ok: true };
+}
+
+export async function updateCustomerAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "SALES"]);
+  if (!user) {
+    return { ok: false, error: ACCESS_DENIED_MESSAGE };
+  }
+
+  const id = optionalTrimmed(formData.get("id"));
+  if (!id) {
+    return { ok: false, error: "Thiếu thông tin khách hàng cần sửa" };
+  }
+
+  const parsed = parseCustomerForm(formData);
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Dữ liệu khách hàng không hợp lệ" };
+  }
+
+  const existing = await prisma.customer.findUnique({ where: { id } });
+  if (!existing) {
+    return { ok: false, error: "Không tìm thấy khách hàng" };
+  }
+
+  const d = parsed.data;
+  const updated = await prisma.customer.update({
+    where: { id },
+    data: {
+      name: d.name.trim(),
+      customerType: d.customerType,
+      phone: d.phone || null,
+      email: d.email || null,
+      taxCode: d.taxCode || null,
+      billingAddress: d.billingAddress || null,
+      creditLimit: d.creditLimit,
+    },
+  });
+
+  await writeAudit({
+    actor: user,
+    action: "CUSTOMER_UPDATED",
+    entityType: "CUSTOMER",
+    entityId: updated.id,
+    summary: `${user.name} cập nhật khách hàng ${updated.code} — ${updated.name}`,
+    metadata: {
+      code: existing.code,
+      before: customerAuditSnapshot(existing),
+      after: customerAuditSnapshot(updated),
     },
   });
 

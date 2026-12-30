@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { CustomerCreateForm } from "@/components/customer-create-form";
+import { CustomerManager, type CustomerManagerRow } from "@/components/customer-manager";
 import { ProjectCreateForm } from "@/components/project-create-form";
 import { ProjectsSmartGrid } from "@/components/projects-smart-grid";
 import { getSession } from "@/lib/auth";
@@ -20,6 +21,18 @@ export default async function ProjectsListPage() {
     getDashboardOverview(accessibleProjectIds),
     getProjectSavedViews(session.user.id),
   ]);
+  const customerRows: CustomerManagerRow[] = customers.map((c) => ({
+    id: c.id,
+    code: c.code,
+    name: c.name,
+    customerType: c.customerType,
+    phone: c.phone,
+    email: c.email,
+    taxCode: c.taxCode,
+    billingAddress: c.billingAddress,
+    creditLimit: c.creditLimit,
+  }));
+  const canEditCustomers = session.user.role === "DIRECTOR" || session.user.role === "SALES";
 
   return (
     <div className="space-y-6">
@@ -34,7 +47,8 @@ export default async function ProjectsListPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <CustomerCreateForm />
+          <CustomerManager customers={customerRows} canEdit={canEditCustomers} />
+          {canEditCustomers && <CustomerCreateForm />}
           <ProjectCreateForm customers={customers} provinces={provinces} />
         </div>
       </div>
