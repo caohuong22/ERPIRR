@@ -14,14 +14,40 @@ function revalidateAllWorkforcePaths() {
 }
 
 const workerSchema = z.object({
-  fullName: z.string().min(2, "Nhập họ tên nhân công"),
+  fullName: z.string().trim().min(2, "Nhập họ tên nhân công"),
   workerType: z.enum(["INTERNAL_TECH", "DAILY_CASUAL"]),
   skillLevel: z.enum(["LEAD", "WORKER", "HELPER"]),
   phone: z.string().optional(),
-  monthlyBaseSalary: z.coerce.number().min(0).default(0),
-  dailyWageRate: z.coerce.number().min(0).default(0),
-  defaultSiteAllowance: z.coerce.number().min(0).default(0),
+  monthlyBaseSalary: z.coerce.number().min(0, "Lương tháng không được âm").default(0),
+  dailyWageRate: z.coerce.number().min(0, "Đơn giá công nhật không được âm").default(0),
+  defaultSiteAllowance: z.coerce.number().min(0, "Phụ cấp công trình không được âm").default(0),
 });
+
+const updateWorkerSchema = workerSchema.extend({
+  id: z.string().trim().min(1, "Thiếu thông tin nhân công cần sửa"),
+});
+
+function workerAuditSnapshot(w: {
+  fullName: string;
+  workerType: string;
+  skillLevel: string;
+  phone: string | null;
+  monthlyBaseSalary: number;
+  dailyWageRate: number;
+  defaultSiteAllowance: number;
+  isActive: boolean;
+}) {
+  return {
+    fullName: w.fullName,
+    workerType: w.workerType,
+    skillLevel: w.skillLevel,
+    phone: w.phone,
+    monthlyBaseSalary: w.monthlyBaseSalary,
+    dailyWageRate: w.dailyWageRate,
+    defaultSiteAllowance: w.defaultSiteAllowance,
+    isActive: w.isActive,
+  };
+}
 
 export async function createWorkerAction(formData: FormData) {
   const user = await requireRole(["DIRECTOR", "PM_SITE"]);
@@ -68,6 +94,59 @@ export async function createWorkerAction(formData: FormData) {
   return { ok: true };
 }
 
+export async function updateWorkerAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "PM_SITE"]);
+  if (!user) {
+    return { ok: false, error: ACCESS_DENIED_MESSAGE };
+  }
+
+  const parsed = updateWorkerSchema.safeParse({
+    id: formData.get("id"),
+    fullName: formData.get("fullName"),
+    workerType: formData.get("workerType"),
+    skillLevel: formData.get("skillLevel"),
+    phone: optionalTrimmed(formData.get("phone")),
+    monthlyBaseSalary: formData.get("monthlyBaseSalary") ?? 0,
+    dailyWageRate: formData.get("dailyWageRate") ?? 0,
+    defaultSiteAllowance: formData.get("defaultSiteAllowance") ?? 0,
+  });
+
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Dữ liệu nhân công không hợp lệ" };
+  }
+
+  const d = parsed.data;
+  const existing = await prisma.worker.findUnique({ where: { id: d.id } });
+  if (!existing) {
+    return { ok: false, error: "Không tìm thấy nhân công" };
+  }
+
+  const updated = await prisma.worker.update({
+    where: { id: d.id },
+    data: {
+      fullName: d.fullName.trim(),
+      workerType: d.workerType,
+      skillLevel: d.skillLevel,
+      phone: d.phone || null,
+      monthlyBaseSalary: d.workerType === "INTERNAL_TECH" ? d.monthlyBaseSalary : 0,
+      dailyWageRate: d.workerType === "DAILY_CASUAL" ? d.dailyWageRate : 0,
+      defaultSiteAllowance: d.defaultSiteAllowance,
+    },
+  });
+
+  await writeAudit({
+    actor: user,
+    action: "WORKER_UPDATED",
+    entityType: "WORKER",
+    entityId: updated.id,
+    summary: `${user.name} cập nhật nhân công ${updated.code} — ${updated.fullName}`,
+    metadata: { code: existing.code, before: workerAuditSnapshot(existing), after: workerAuditSnapshot(updated) },
+  });
+
+  revalidateAllWorkforcePaths();
+  return { ok: true };
+}
+
 export async function toggleWorkerActiveAction(formData: FormData): Promise<void> {
   const user = await requireRole(["DIRECTOR", "PM_SITE"]);
   if (!user) return;
@@ -76,9 +155,21 @@ export async function toggleWorkerActiveAction(formData: FormData): Promise<void
   const nextActive = formData.get("nextActive") === "true";
   if (!workerId) return;
 
+  const worker = await prisma.worker.findUnique({ where: { id: workerId } });
+  if (!worker) return;
+
   await prisma.worker.update({
     where: { id: workerId },
     data: { isActive: nextActive },
+  });
+
+  await writeAudit({
+    actor: user,
+    action: nextActive ? "WORKER_ACTIVATED" : "WORKER_DEACTIVATED",
+    entityType: "WORKER",
+    entityId: worker.id,
+    summary: `${user.name} ${nextActive ? "kích hoạt" : "tạm ngưng"} nhân công ${worker.code} — ${worker.fullName}`,
+    metadata: { code: worker.code, isActive: nextActive },
   });
 
   revalidateAllWorkforcePaths();

@@ -3,6 +3,7 @@
 import { toggleWorkerActiveAction } from "@/app/workforce-actions";
 import { SmartGrid, type SmartGridColumn } from "@/components/smart-grid";
 import { VoidActionForm } from "@/components/void-action-form";
+import { WorkerEditForm } from "@/components/worker-edit-form";
 import { formatCompactVnd, formatNumber, formatVnd } from "@/lib/format";
 
 export const WORKER_TYPE_LABELS: Record<string, string> = {
@@ -65,6 +66,20 @@ function formatDateVN(iso: string | null): string {
     year: "numeric",
     timeZone: "Asia/Ho_Chi_Minh",
   }).format(d);
+}
+
+function toWorkerEditData(r: WorkerGridRow) {
+  return {
+    id: r.id,
+    code: r.code,
+    fullName: r.fullName,
+    workerType: r.workerType,
+    skillLevel: r.skillLevel,
+    phone: r.phone,
+    monthlyBaseSalary: r.monthlyBaseSalary,
+    dailyWageRate: r.dailyWageRate,
+    defaultSiteAllowance: r.defaultSiteAllowance,
+  };
 }
 
 export function WorkersGrid({ rows }: { rows: WorkerGridRow[] }) {
@@ -199,24 +214,30 @@ export function WorkersGrid({ rows }: { rows: WorkerGridRow[] }) {
         </span>
       )}
       rowActions={(r) => (
-        <VoidActionForm
-          action={toggleWorkerActiveAction}
-          fields={{ workerId: r.id, nextActive: String(!r.isActive) }}
-          label={r.isActive ? "Tạm ngưng" : "Kích hoạt"}
-          className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${
-            r.isActive
-              ? "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-              : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-          }`}
-        />
+        <>
+          <WorkerEditForm worker={toWorkerEditData(r)} size="sm" />
+          <VoidActionForm
+            action={toggleWorkerActiveAction}
+            fields={{ workerId: r.id, nextActive: String(!r.isActive) }}
+            label={r.isActive ? "Tạm ngưng" : "Kích hoạt"}
+            className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+              r.isActive
+                ? "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+            }`}
+          />
+        </>
       )}
       renderDrawerTitle={(r) => (
-        <div>
-          <p className="font-mono text-[11px] font-bold text-emerald-700">{r.code}</p>
-          <h2 className="text-base font-bold text-slate-900">{r.fullName}</h2>
-          <p className="text-xs text-slate-500">
-            {WORKER_TYPE_LABELS[r.workerType] ?? r.workerType} · Bậc {r.skillLevel} · {r.phone ?? "Chưa có SĐT"}
-          </p>
+        <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
+          <div>
+            <p className="font-mono text-[11px] font-bold text-emerald-700">{r.code}</p>
+            <h2 className="text-base font-bold text-slate-900">{r.fullName}</h2>
+            <p className="text-xs text-slate-500">
+              {WORKER_TYPE_LABELS[r.workerType] ?? r.workerType} · Bậc {r.skillLevel} · {r.phone ?? "Chưa có SĐT"}
+            </p>
+          </div>
+          <WorkerEditForm worker={toWorkerEditData(r)} size="sm" />
         </div>
       )}
       renderDrawer={(r) => (

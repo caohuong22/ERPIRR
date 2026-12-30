@@ -191,6 +191,13 @@ export function SmartGrid<T>({
   const [deletingViewId, setDeletingViewId] = useState<string | null>(null);
   const [savedViewError, setSavedViewError] = useState<string | null>(null);
 
+  // Đồng bộ dòng đang mở drawer khi dữ liệu bảng được làm mới sau chỉnh sửa
+  useEffect(() => {
+    if (!selectedRow) return;
+    const fresh = rows.find((r) => getRowId(r) === getRowId(selectedRow));
+    if (fresh && fresh !== selectedRow) setSelectedRow(fresh);
+  }, [rows, selectedRow, getRowId]);
+
   useEffect(() => {
     if (!viewModule) return;
     let cancelled = false;
