@@ -18,6 +18,11 @@ import {
   loadProjectDrawerAction,
   removeProjectMemberAction,
 } from "@/app/collaboration-actions";
+import {
+  ProjectEditForm,
+  type ProjectEditCustomerOption,
+  type ProjectEditProvinceOption,
+} from "@/components/project-edit-form";
 import { StatusBadge } from "@/components/status-badge";
 import { formatCompactVnd, formatNumber, formatVnd } from "@/lib/format";
 import { PROJECT_ROLE_LABELS, PROJECT_ROLE_OPTIONS } from "@/lib/project-roles";
@@ -860,11 +865,15 @@ export function ProjectDrawer({
   project,
   viewer,
   users,
+  customers,
+  provinces,
   onClose,
 }: {
   project: ProjectOverviewRow;
   viewer: { id: string; name: string; role: string };
   users: UserOption[];
+  customers: ProjectEditCustomerOption[];
+  provinces: ProjectEditProvinceOption[];
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<DrawerTab>("overview");
@@ -914,6 +923,12 @@ export function ProjectDrawer({
       }
     : {};
 
+  const canEditProject =
+    viewer.role === "DIRECTOR" ||
+    viewer.role === "SALES" ||
+    (viewer.role === "PM_SITE" &&
+      !!data?.members.some((m) => m.userId === viewer.id && m.roleInProject === "PM"));
+
   return (
     <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true">
       <button
@@ -933,14 +948,43 @@ export function ProjectDrawer({
             <h2 className="mt-1.5 text-lg font-bold text-slate-900">{project.name}</h2>
             <p className="mt-0.5 text-xs text-slate-500">Chủ đầu tư: {project.customerName}</p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-100"
-            aria-label="Đóng"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            {canEditProject && (
+              <ProjectEditForm
+                project={{
+                  id: project.id,
+                  code: project.code,
+                  name: project.name,
+                  customerId: project.customerId,
+                  segment: project.segment,
+                  status: project.status,
+                  provinceCode: project.provinceCode,
+                  communeCode: project.communeCode,
+                  siteAddress: project.siteAddress,
+                  addressDetail: project.addressDetail,
+                  lat: project.lat,
+                  lng: project.lng,
+                  siteRadiusM: project.siteRadiusM,
+                  totalAreaM2: project.totalAreaM2,
+                  pmName: project.pmName,
+                  designEngineerName: project.designEngineerName,
+                  startDate: project.startDate ? project.startDate.slice(0, 10) : null,
+                  targetEndDate: project.targetEndDate ? project.targetEndDate.slice(0, 10) : null,
+                }}
+                customers={customers}
+                provinces={provinces}
+                size="sm"
+              />
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-100"
+              aria-label="Đóng"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         <div className="flex gap-1 overflow-x-auto border-b border-slate-200 px-3">

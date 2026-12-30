@@ -18,6 +18,14 @@ npm run db:seed
 npm run dev
 ```
 
+Trên Windows có thể nhấp đúp `start.bat` để tự cài đặt, đồng bộ DB và mở app.
+
+Để xoá dữ liệu demo mẫu (giữ tài khoản đăng nhập, địa giới hành chính, danh mục thu chi, Kho Tổng và mọi dự án/khách hàng bạn tự tạo):
+
+```bash
+npm run db:clear
+```
+
 Mở trình duyệt tại `http://localhost:3000`. Hệ thống yêu cầu đăng nhập; sau khi `npm run db:seed`, dùng một trong các tài khoản demo (mật khẩu chung: `erpirr123`):
 
 | Vai trò (RBAC) | Email |

@@ -7,7 +7,7 @@ import { writeAudit } from "@/lib/audit";
 import { computeProjectBoqAllowance } from "@/lib/boq";
 import { prisma } from "@/lib/db";
 import { nextDocNo } from "@/lib/doc-number";
-import { canAccessProject } from "@/lib/project-access";
+import { canAccessProject, getProjectMemberRole } from "@/lib/project-access";
 import { isSafeUploadPath } from "@/lib/storage";
 import {
   calculateLaborDayCost,
@@ -123,6 +123,163 @@ export async function createProjectAction(formData: FormData) {
 
   revalidatePath("/");
   revalidatePath("/projects");
+  return { ok: true };
+}
+
+const PROJECT_STATUSES = [
+  "LEAD",
+  "SURVEYING",
+  "QUOTING",
+  "SIGNED",
+  "EXECUTING",
+  "COMMISSIONING",
+  "HANDED_OVER",
+  "WARRANTY",
+  "CLOSED",
+  "CANCELLED",
+] as const;
+
+const updateProjectSchema = createProjectSchema.extend({
+  id: z.string().min(1, "Thiếu thông tin dự án cần sửa"),
+  status: z.enum(PROJECT_STATUSES),
+  designEngineerName: z.string().trim().optional(),
+  startDate: z.string().optional(),
+  targetEndDate: z.string().optional(),
+});
+
+function parseDateField(value: string | undefined): Date | null | "INVALID" {
+  const text = (value ?? "").trim();
+  if (!text) return null;
+  const date = new Date(text);
+  return Number.isNaN(date.getTime()) ? "INVALID" : date;
+}
+
+export async function updateProjectAction(formData: FormData) {
+  const user = await requireRole(["DIRECTOR", "SALES", "PM_SITE"]);
+  if (!user) {
+    return { ok: false, error: ACCESS_DENIED_MESSAGE };
+  }
+
+  const parsed = updateProjectSchema.safeParse({
+    id: formData.get("id"),
+    name: formData.get("name"),
+    customerId: formData.get("customerId"),
+    segment: formData.get("segment"),
+    status: formData.get("status"),
+    siteAddress: formData.get("siteAddress"),
+    provinceCode: formData.get("provinceCode"),
+    communeCode: formData.get("communeCode"),
+    addressDetail: formData.get("addressDetail"),
+    lat: formData.get("lat") || undefined,
+    lng: formData.get("lng") || undefined,
+    siteRadiusM: formData.get("siteRadiusM") || undefined,
+    totalAreaM2: formData.get("totalAreaM2") || 0,
+    pmName: formData.get("pmName") || undefined,
+    designEngineerName: formData.get("designEngineerName") || undefined,
+    startDate: formData.get("startDate") || undefined,
+    targetEndDate: formData.get("targetEndDate") || undefined,
+  });
+
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Dữ liệu không hợp lệ" };
+  }
+
+  const d = parsed.data;
+
+  // Phân quyền theo dự án: DIRECTOR/SALES sửa mọi dự án; PM_SITE chỉ sửa dự án mình giữ vai trò PM
+  if (user.role === "PM_SITE") {
+    const memberRole = await getProjectMemberRole(user.id, d.id);
+    if (memberRole !== "PM") {
+      return {
+        ok: false,
+        error: "Chỉ Giám đốc, Kinh doanh hoặc PM phụ trách dự án được sửa thông tin dự án.",
+      };
+    }
+  }
+
+  const startDate = parseDateField(d.startDate);
+  const targetEndDate = parseDateField(d.targetEndDate);
+  if (startDate === "INVALID") return { ok: false, error: "Ngày bắt đầu không hợp lệ" };
+  if (targetEndDate === "INVALID") {
+    return { ok: false, error: "Ngày hoàn thành mục tiêu không hợp lệ" };
+  }
+  if (startDate && targetEndDate && targetEndDate < startDate) {
+    return { ok: false, error: "Ngày hoàn thành mục tiêu phải sau ngày bắt đầu" };
+  }
+
+  const existing = await prisma.project.findUnique({ where: { id: d.id } });
+  if (!existing) {
+    return { ok: false, error: "Không tìm thấy dự án" };
+  }
+
+  const [province, commune, customer] = await Promise.all([
+    prisma.province.findUnique({ where: { code: d.provinceCode } }),
+    prisma.commune.findUnique({ where: { code: d.communeCode } }),
+    prisma.customer.findUnique({ where: { id: d.customerId } }),
+  ]);
+  if (!province) return { ok: false, error: "Tỉnh/Thành phố không tồn tại" };
+  if (!commune || commune.provinceCode !== province.code) {
+    return { ok: false, error: "Xã/Phường không thuộc Tỉnh/Thành phố đã chọn" };
+  }
+  if (!customer) return { ok: false, error: "Khách hàng không tồn tại" };
+
+  const newData = {
+    name: d.name.trim(),
+    customerId: customer.id,
+    segment: d.segment,
+    status: d.status,
+    siteAddress: d.siteAddress?.trim() || null,
+    provinceCode: province.code,
+    communeCode: commune.code,
+    addressDetail: d.addressDetail?.trim() || null,
+    lat: d.lat ?? null,
+    lng: d.lng ?? null,
+    siteRadiusM: d.siteRadiusM,
+    totalAreaM2: d.totalAreaM2,
+    pmName: d.pmName?.trim() || null,
+    designEngineerName: d.designEngineerName?.trim() || null,
+    startDate,
+    targetEndDate,
+  };
+
+  const snapshot = (p: typeof existing) => ({
+    name: p.name,
+    customerId: p.customerId,
+    segment: p.segment,
+    status: p.status,
+    siteAddress: p.siteAddress,
+    provinceCode: p.provinceCode,
+    communeCode: p.communeCode,
+    addressDetail: p.addressDetail,
+    lat: p.lat,
+    lng: p.lng,
+    siteRadiusM: p.siteRadiusM,
+    totalAreaM2: p.totalAreaM2,
+    pmName: p.pmName,
+    designEngineerName: p.designEngineerName,
+    startDate: p.startDate ? p.startDate.toISOString() : null,
+    targetEndDate: p.targetEndDate ? p.targetEndDate.toISOString() : null,
+  });
+
+  await prisma.$transaction(async (tx) => {
+    const updated = await tx.project.update({ where: { id: d.id }, data: newData });
+    await writeAudit(
+      {
+        actor: user,
+        action: "PROJECT_UPDATED",
+        entityType: "PROJECT",
+        entityId: updated.id,
+        projectId: updated.id,
+        summary: `${user.name} cập nhật thông tin dự án ${updated.code} — ${updated.name}`,
+        metadata: { code: updated.code, before: snapshot(existing), after: snapshot(updated) },
+      },
+      tx
+    );
+  });
+
+  revalidatePath("/");
+  revalidatePath("/projects");
+  revalidatePath(`/projects/${d.id}`);
   return { ok: true };
 }
 

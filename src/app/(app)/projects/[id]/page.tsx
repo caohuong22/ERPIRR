@@ -1,12 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
+import { ProjectEditForm } from "@/components/project-edit-form";
 import { ProjectTabs } from "@/components/project-tabs";
 import { StatusBadge } from "@/components/status-badge";
 import { getSession } from "@/lib/auth";
 import { formatNumber } from "@/lib/format";
-import { canAccessProject } from "@/lib/project-access";
-import { getProjectDetail } from "@/lib/queries/erp-queries";
+import { canAccessProject, getProjectMemberRole } from "@/lib/project-access";
+import { getProjectDetail, getProjectFormOptions } from "@/lib/queries/erp-queries";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +20,11 @@ export default async function ProjectDetailPage({
   const session = await getSession();
   if (!session) notFound();
   if (!(await canAccessProject(session.user, id))) notFound();
-  const detail = await getProjectDetail(id);
+  const [detail, formOptions, memberRole] = await Promise.all([
+    getProjectDetail(id),
+    getProjectFormOptions(),
+    session.user.role === "PM_SITE" ? getProjectMemberRole(session.user.id, id) : Promise.resolve(null),
+  ]);
 
   if (!detail) {
     notFound();
@@ -27,6 +32,10 @@ export default async function ProjectDetailPage({
 
   const canCollectPayment =
     session?.user.role === "DIRECTOR" || session?.user.role === "ACCOUNTING";
+  const canEditProject =
+    session.user.role === "DIRECTOR" ||
+    session.user.role === "SALES" ||
+    (session.user.role === "PM_SITE" && memberRole === "PM");
 
   const {
     project,
@@ -69,6 +78,32 @@ export default async function ProjectDetailPage({
               <strong>{project.designEngineerName ?? "—"}</strong>
             </p>
           </div>
+          {canEditProject && (
+            <ProjectEditForm
+              project={{
+                id: project.id,
+                code: project.code,
+                name: project.name,
+                customerId: project.customerId,
+                segment: project.segment,
+                status: project.status,
+                provinceCode: project.provinceCode,
+                communeCode: project.communeCode,
+                siteAddress: project.siteAddress,
+                addressDetail: project.addressDetail,
+                lat: project.lat,
+                lng: project.lng,
+                siteRadiusM: project.siteRadiusM,
+                totalAreaM2: project.totalAreaM2,
+                pmName: project.pmName,
+                designEngineerName: project.designEngineerName,
+                startDate: project.startDate ? project.startDate.toISOString().slice(0, 10) : null,
+                targetEndDate: project.targetEndDate ? project.targetEndDate.toISOString().slice(0, 10) : null,
+              }}
+              customers={formOptions.customers}
+              provinces={formOptions.provinces}
+            />
+          )}
         </div>
       </div>
 

@@ -10,17 +10,22 @@ export interface ProjectOverviewRow {
   id: string;
   code: string;
   name: string;
+  customerId: string;
   customerName: string;
   segment: string;
   status: string;
   totalAreaM2: number;
   pmName: string | null;
   designEngineerName: string | null;
+  provinceCode: number | null;
   provinceName: string | null;
+  communeCode: number | null;
   communeName: string | null;
+  siteAddress: string | null;
   addressDetail: string | null;
   lat: number | null;
   lng: number | null;
+  siteRadiusM: number;
   startDate: string | null;
   targetEndDate: string | null;
   createdAt: string;
@@ -179,17 +184,22 @@ export async function getDashboardOverview(accessibleProjectIds?: string[] | nul
         id: p.id,
         code: p.code,
         name: p.name,
+        customerId: p.customerId,
         customerName: p.customer.name,
         segment: p.segment,
         status: p.status,
         totalAreaM2: p.totalAreaM2,
         pmName: p.pmName,
         designEngineerName: p.designEngineerName,
+        provinceCode: p.provinceCode,
         provinceName: p.province?.name ?? null,
+        communeCode: p.communeCode,
         communeName: p.commune?.name ?? null,
+        siteAddress: p.siteAddress,
         addressDetail: p.addressDetail ?? p.siteAddress ?? null,
         lat: p.lat,
         lng: p.lng,
+        siteRadiusM: p.siteRadiusM,
         startDate: p.startDate ? p.startDate.toISOString() : null,
         targetEndDate: p.targetEndDate ? p.targetEndDate.toISOString() : null,
         createdAt: p.createdAt.toISOString(),
@@ -552,6 +562,31 @@ export interface SavedProjectView {
   isOwner: boolean;
   ownerName: string;
   configJson: string;
+}
+
+export interface ProjectFormOptions {
+  customers: Array<{ id: string; code: string; name: string }>;
+  provinces: Array<{
+    code: number;
+    name: string;
+    shortCode: string;
+    divisionType: string | null;
+  }>;
+}
+
+/** Danh mục cần cho form tạo/sửa dự án (khách hàng + tỉnh/thành). */
+export async function getProjectFormOptions(): Promise<ProjectFormOptions> {
+  const [customers, provinces] = await Promise.all([
+    prisma.customer.findMany({
+      orderBy: { code: "asc" },
+      select: { id: true, code: true, name: true },
+    }),
+    prisma.province.findMany({
+      orderBy: { name: "asc" },
+      select: { code: true, name: true, shortCode: true, divisionType: true },
+    }),
+  ]);
+  return { customers, provinces };
 }
 
 export async function getProjectSavedViews(userId: string): Promise<SavedProjectView[]> {

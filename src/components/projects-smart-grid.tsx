@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowDown,
@@ -34,6 +34,10 @@ import {
   saveProjectViewAction,
 } from "@/app/collaboration-actions";
 import { ProjectDrawer } from "@/components/project-drawer";
+import type {
+  ProjectEditCustomerOption,
+  ProjectEditProvinceOption,
+} from "@/components/project-edit-form";
 import { StatusBadge, getStatusLabel } from "@/components/status-badge";
 import { formatCompactVnd, formatVnd } from "@/lib/format";
 import { downloadXlsx } from "@/lib/export-client";
@@ -192,11 +196,15 @@ export function ProjectsSmartGrid({
   viewer,
   users,
   savedViews,
+  customers,
+  provinces,
 }: {
   rows: ProjectOverviewRow[];
   viewer: { id: string; name: string; role: string };
   users: UserOption[];
   savedViews: SavedProjectView[];
+  customers: ProjectEditCustomerOption[];
+  provinces: ProjectEditProvinceOption[];
 }) {
   const router = useRouter();
   const [globalFilter, setGlobalFilter] = useState("");
@@ -205,6 +213,13 @@ export function ProjectsSmartGrid({
   const [expanded, setExpanded] = useState<ExpandedState>(true);
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
   const [selected, setSelected] = useState<ProjectOverviewRow | null>(null);
+
+  // Đồng bộ lại dự án đang mở drawer khi bảng nhận dữ liệu mới sau chỉnh sửa
+  useEffect(() => {
+    if (!selected) return;
+    const fresh = rows.find((r) => r.id === selected.id);
+    if (fresh && fresh !== selected) setSelected(fresh);
+  }, [rows, selected]);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [viewName, setViewName] = useState("");
@@ -963,6 +978,8 @@ export function ProjectsSmartGrid({
           project={selected}
           viewer={viewer}
           users={users}
+          customers={customers}
+          provinces={provinces}
           onClose={() => setSelected(null)}
         />
       )}

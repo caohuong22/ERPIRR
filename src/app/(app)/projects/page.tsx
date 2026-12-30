@@ -58,6 +58,8 @@ export default async function ProjectsListPage() {
         viewer={session.user}
         users={users}
         savedViews={savedViews}
+        customers={customers}
+        provinces={provinces}
       />
     </div>
   );
