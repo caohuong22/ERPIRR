@@ -5,9 +5,9 @@ Hệ thống ERP chuyên biệt cho doanh nghiệp thi công trọn gói hệ th
 ## Tài liệu Kiến trúc
 - [01-system-blueprint.md](docs/01-system-blueprint.md): Kiến trúc 10 module, quy trình MEPF-Irrigation, bộ 12 Form mẫu & phân quyền RBAC.
 - [02-database-schema.md](docs/02-database-schema.md): Sơ đồ ERD, đặc tả bảng dữ liệu, liên thông Hiện trường → Chi phí → P&L & Dòng tiền.
-- [03-deployment.md](03-deployment.md): Hướng dẫn triển khai Local / VPS / Docker / Serverless.
-- [04-cau-truc-va-bieu-do-logic.md](04-cau-truc-va-bieu-do-logic.md): Cấu trúc thư mục, ERD theo nhóm và toàn bộ biểu đồ logic nghiệp vụ hiện tại.
-- [06-go-live-checklist.md](06-go-live-checklist.md): Checklist P0/P1 go-live (PostgreSQL, backup, R2, Telegram Bot, phân quyền công trình, offline/watermark).
+- [03-deployment.md](docs/03-deployment.md): Hướng dẫn triển khai Local / VPS / Docker / Serverless.
+- [04-cau-truc-va-bieu-do-logic.md](docs/04-cau-truc-va-bieu-do-logic.md): Cấu trúc thư mục, ERD theo nhóm và toàn bộ biểu đồ logic nghiệp vụ hiện tại.
+- [06-go-live-checklist.md](docs/06-go-live-checklist.md): Checklist P0/P1 go-live (PostgreSQL, backup, R2, Telegram Bot, phân quyền công trình, offline/watermark).
 
 ## Khởi chạy Local
 

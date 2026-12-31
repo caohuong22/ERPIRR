@@ -329,7 +329,7 @@ async function main() {
     ],
   });
   const items = Array.from(itemBySku.values());
-  const productItems = items.filter((it) => it.def.itemType === "PRODUCT");
+  const productItems = items.filter((it) => !it.def.kit);
 
   // Tồn kho mở đầu
   for (const wh of warehouses) {
@@ -364,7 +364,7 @@ async function main() {
     ["WT-07", "Lắp đặt trạm bơm & bộ lọc", "bộ", 2_800_000], ["WT-08", "Lắp đặt tủ điều khiển", "bộ", 1_500_000],
     ["WT-09", "Thử áp đường ống & nghiệm thu ngầm", "zone", 850_000], ["WT-10", "Chạy thử & căn chỉnh độ phủ", "zone", 1_200_000],
     ["WT-11", "Lắp dây nhỏ giọt & béc", "m", 9_000], ["WT-12", "Châm phân & cân chỉnh lưu lượng", "ha", 3_500_000],
-  ];
+  ] as [string, string, string, number][];
   await prisma.workItemCatalog.createMany({
     data: workItems.map(([code, name, uom, rate]) => ({ id: code, code, name, uom, defaultPieceRate: Number(rate), normManHours: 1 })),
   });
@@ -909,7 +909,7 @@ async function main() {
     // Phiếu tạm ứng / chi lương công nhật
     if (p % 2 === 0) {
       const w = casualWorkers[p % 30];
-      const amount = Math.round(between(1_500_000, 4_500_000), -3);
+      const amount = round(between(1_500_000, 4_500_000), -3);
       const settleId = `settle${idxStr(p)}`;
       await prisma.laborAdvanceSettlement.create({
         data: {
@@ -960,7 +960,7 @@ async function main() {
       if (p % 6 === 0) {
         const contract = await prisma.contract.findUnique({ where: { id: `ctr${idxStr(p)}` } });
         if (contract) {
-          const gross = Math.round(between(25_000_000, 75_000_000), -5);
+          const gross = round(between(25_000_000, 75_000_000), -5);
           const ret = Math.round(gross * 0.05);
           await prisma.invoiceIpc.create({
             data: {
@@ -976,9 +976,9 @@ async function main() {
 
     // Thầu phụ
     if (p % 3 === 0) {
-      const sub = await prisma.subcontractor.findUnique({ where: { id: `sub${(p % 5) + 1}` } })!;
+      const sub = (await prisma.subcontractor.findUnique({ where: { id: `sub${(p % 5) + 1}` } }))!;
       const orderId = `sord${idxStr(p)}`;
-      const amount = Math.round(between(60_000_000, 240_000_000), -5);
+      const amount = round(between(60_000_000, 240_000_000), -5);
       await prisma.subcontractOrder.create({
         data: {
           id: orderId, orderNo: docNo("GK"), projectId: id, subcontractorId: sub.id,
@@ -1008,7 +1008,7 @@ async function main() {
 
     // Chi phí hiện trường (ca máy, nhiên liệu, chi phí chung)
     for (let e = 0; e < 3; e++) {
-      const amount = Math.round(between(450_000, 6_500_000), -3);
+      const amount = round(between(450_000, 6_500_000), -3);
       await prisma.projectExpense.create({
         data: {
           expenseNo: docNo("CP"), projectId: id, submittedBy: pm.name,
@@ -1021,8 +1021,8 @@ async function main() {
 
     // Ví kỹ sư: tạm ứng + khai báo chi
     if (p % 5 === 0) {
-      const wallet = await prisma.engineerWallet.findUnique({ where: { userId: pm.id } })!;
-      const adv = Math.round(between(3_000_000, 10_000_000), -3);
+      const wallet = (await prisma.engineerWallet.findUnique({ where: { userId: pm.id } }))!;
+      const adv = round(between(3_000_000, 10_000_000), -3);
       const advNo = docNo("TU");
       await prisma.cashAdvanceRequest.create({
         data: {
@@ -1084,8 +1084,8 @@ async function main() {
       });
       for (let t = 0; t < 2; t++) {
         const resolved = t === 0;
-        const charge = resolved ? Math.round(between(1_500_000, 6_000_000), -3) : 0;
-        const parts = resolved ? Math.round(between(300_000, 1_200_000), -3) : 0;
+        const charge = resolved ? round(between(1_500_000, 6_000_000), -3) : 0;
+        const parts = resolved ? round(between(300_000, 1_200_000), -3) : 0;
         await prisma.serviceTicket.create({
           data: {
             ticketNo: docNo("ST"), projectId: id, warrantyRecordId: wid,
@@ -1139,7 +1139,7 @@ async function main() {
         id: leadId, leadNo: docNo("CRM"), name: `Cơ hội ${projectNames[i]}`,
         contactName: customers[i % customers.length].name, phone: `09${String(2000000 + i * 98765)}`,
         source: pick(["REFERRAL", "WEBSITE", "ZALO", "EVENT"]), stage,
-        expectedValue: Math.round(between(150_000_000, 1_200_000_000), -6),
+        expectedValue: round(between(150_000_000, 1_200_000_000), -6),
         probability: stage === "WON" ? 100 : stage === "LOST" ? 0 : 10 + (leadStages.indexOf(stage) * 15),
         lostReason: stage === "LOST" ? pick(["Giá cao hơn đối thủ 12%", "Chọn nhà thầu có sẵn đội tại chỗ", "Chủ đầu tư tạm dừng đầu tư"]) : null,
         ownerName: users[9].name, nextActionDate: daysAgo(-5 - i),
@@ -1151,7 +1151,7 @@ async function main() {
         data: {
           quoteNo: docNo("BG"), title: `Báo giá hệ thống tưới ${projectNames[i]}`,
           leadId, customerId: customers[i % customers.length].id,
-          amount: Math.round(between(180_000_000, 1_350_000_000), -6),
+          amount: round(between(180_000_000, 1_350_000_000), -6),
           status: stage === "WON" ? "WON" : "SENT", validUntil: daysAgo(-20),
           createdBy: users[9].name,
         },
@@ -1177,7 +1177,7 @@ async function main() {
       await prisma.rfqQuote.create({
         data: {
           rfqId, supplierId: suppliers[(i + q) % 4].id,
-          totalAmount: Math.round(between(38_000_000, 62_000_000), -5),
+          totalAmount: round(between(38_000_000, 62_000_000), -5),
           leadTimeDays: 5 + q * 3,
           notes: `Bảo hành 12 tháng, giao ${5 + q * 3} ngày`,
           isSelected: i < 4 && q === 0,

@@ -1,51 +1,51 @@
 @echo off
 chcp 65001 >nul
 setlocal
-title ERPIRR - ERP Thi công Tưới tự động
+call :vi TITLE
 cd /d "%~dp0"
 
 echo ==================================================
-echo   ERPIRR - Khoi dong may chu local
+call :vi BANNER
 echo ==================================================
 echo.
 
 where node >nul 2>nul
 if errorlevel 1 (
-  echo [LOI] Khong tim thay Node.js. Vui long cai Node.js 22+ tai https://nodejs.org
+  call :vi ERR_NODE
   pause
   exit /b 1
 )
 
 if not exist ".env" (
-  echo [1/4] Tao file .env tu .env.example...
+  call :vi STEP1
   copy /y ".env.example" ".env" >nul
 )
 
 if not exist "node_modules" (
-  echo [2/4] Cai dat thu vien ^(npm install^)... lan dau co the mat vai phut.
+  call :vi STEP2_INSTALL
   call npm.cmd install
   if errorlevel 1 goto :error
 ) else (
-  echo [2/4] Da co node_modules, bo qua cai dat.
+  call :vi STEP2_SKIP
 )
 
-echo [3/4] Dong bo Prisma Client...
+call :vi STEP3
 call npx.cmd prisma generate
 if errorlevel 1 goto :error
 
 if not exist "prisma\dev.db" (
-  echo [4/4] Tao co so du lieu va nap du lieu mau...
+  call :vi STEP4_INIT
   call npx.cmd prisma db push --skip-generate
   if errorlevel 1 goto :error
   call npm.cmd run db:seed
   if errorlevel 1 goto :error
 ) else (
-  echo [4/4] Da co co so du lieu prisma\dev.db.
+  call :vi STEP4_EXISTS
 )
 
 echo.
-echo Dang khoi dong server tai http://localhost:3000 ...
-echo (Nhan Ctrl+C de dung may chu)
+call :vi STARTING
+call :vi HINT
 echo.
 if /i not "%~1"=="--no-browser" (
   start "" /b cmd /c "timeout /t 5 /nobreak >nul & start http://localhost:3000"
@@ -55,8 +55,12 @@ call npm.cmd run dev
 if errorlevel 1 goto :error
 goto :eof
 
+:vi
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\print-vi.ps1" %1
+exit /b
+
 :error
 echo.
-echo [LOI] Khoi dong that bai. Xem chi tiet thong bao phia tren.
+call :vi ERR_FAIL
 pause
 exit /b 1

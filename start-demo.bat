@@ -1,11 +1,25 @@
 @echo off
-REM Chạy ERPIRR trên CSDL DEMO đầy đủ 30 dự án (prisma/demo.db), không đụng prisma/dev.db thật
+chcp 65001 >nul
+REM Chay ERPIRR tren CSDL DEMO day du 30 du an (prisma/demo.db), khong dung prisma/dev.db that
+cd /d "%~dp0"
 set DATABASE_URL=file:./demo.db
-if not exist "%~dp0prisma\demo.db" (
-  echo [1/2] Tao schema demo.db...
+if not exist "prisma\demo.db" (
+  call :vi DEMO_STEP1
   call npx prisma db push --skip-generate
-  echo [2/2] Seed du lieu demo A-Z...
+  if errorlevel 1 exit /b 1
+  call :vi DEMO_STEP2
   call npm run db:seed:full
+  if errorlevel 1 exit /b 1
 )
-echo Dang khoi dong ERPIRR DEMO tai http://localhost:3100 ...
+if not exist ".next\BUILD_ID" (
+  echo [3/3] Build production...
+  call npm run build
+  if errorlevel 1 exit /b 1
+)
+call :vi DEMO_STARTING
 call npx next start -p 3100
+exit /b
+
+:vi
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\print-vi.ps1" %1
+exit /b
